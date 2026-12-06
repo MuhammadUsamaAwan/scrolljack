@@ -36,10 +36,12 @@ func archiveLinks(a store.Archive) []link {
 			label = "Google Drive"
 		case "Mega", "MediaFire", "ModDB", "GitHub":
 			label = a.Kind
-		case "LoversLabOAuth":
+		case "LoversLab", "LoversLabOAuth":
 			label = "LoversLab"
-		case "VectorPlexusOAuth":
+		case "VectorPlexus", "VectorPlexusOAuth":
 			label = "VectorPlexus"
+		case "TESAlliance":
+			label = "TES Alliance"
 		}
 		return []link{{label, a.URL}}
 	}
@@ -58,10 +60,14 @@ func kindLabel(kind string) string {
 		return "Game file"
 	case "WabbajackCDN":
 		return "Wabbajack CDN"
-	case "LoversLabOAuth":
+	case "LoversLab", "LoversLabOAuth":
 		return "LoversLab"
-	case "VectorPlexusOAuth":
+	case "VectorPlexus", "VectorPlexusOAuth":
 		return "VectorPlexus"
+	case "TESAlliance":
+		return "TES Alliance"
+	case "Bethesda":
+		return "Creation Club"
 	case "GoogleDrive":
 		return "Google Drive"
 	}

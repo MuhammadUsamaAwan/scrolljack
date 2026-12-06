@@ -74,20 +74,23 @@ func TestPlainArchive(t *testing.T) {
 		own(`dup2.dds`, `Data\dup1.dds`, "DUPE"),
 	}
 	_, ar := scan(t, map[string]string{
-		"Data/Plugin.esp":     "ESP",
-		"Data/textures/b.dds": "BBBBB",
-		"Data/textures/c.dds": "CCCC",
-		"Data/meshes/d.nif":   "ORIGNL",
-		"Data/dup1.dds":       "DUPE",
-		"Data/dup2.dds":       "DUPE",
-		"Data/Empty.esp":      "EMPTYPLUGIN",
-		"readme.txt":          "read me",
+		"Data/Plugin.esp":           "ESP",
+		"Data/textures/b.dds":       "BBBBB",
+		"Data/textures/c.dds":       "CCCC",
+		"Data/meshes/d.nif":         "ORIGNL",
+		"Data/dup1.dds":             "DUPE",
+		"Data/dup2.dds":             "DUPE",
+		"Data/Empty.esp":            "EMPTYPLUGIN",
+		"Data/readme.html":          "<html></html>",
+		"Data/SKSE/Plugins/Mod.log": "log",
+		"readme.txt":                "read me",
 	}, installed)
 
 	res := Compare(installed, ar, nil)
 	got := paths(res)
 	want := map[string][]string{
 		Deleted:      {`dup1.dds`, `textures\c.dds`},
+		NotPackaged:  {`readme.html`, `skse\plugins\Mod.log`},
 		Replaced:     {`meshes\d.nif`},
 		Modified:     {`textures\b.dds`},
 		Added:        {`extra.ini`, `other.esp`},
@@ -164,5 +167,41 @@ func TestFomodArchive(t *testing.T) {
 	if notInstalled["Mod/a/textures/x.dds"] != "not part of the chosen installer options" ||
 		notInstalled["Mod/fomod/ModuleConfig.xml"] != "installer file" || len(notInstalled) != 3 {
 		t.Errorf("not installed = %v", notInstalled)
+	}
+}
+
+func TestMarkMoved(t *testing.T) {
+	installed := []Installed{own(`Plugin.esp`, `Plugin.esp`, "ESP")}
+	_, ar := scan(t, map[string]string{
+		"Plugin.esp":               "ESP",
+		"SKSE/Plugins/Mod.json":    "JSON",
+		"SKSE/Plugins/Mod.ini":     "INI",
+		"textures/really/gone.dds": "GONE",
+	}, []Installed{{Size: 4}, {Size: 3}})
+	res := Compare(installed, ar, nil)
+	if got := len(res.DeletedPaths()); got != 3 {
+		t.Fatalf("deleted = %d", got)
+	}
+	res.MarkMoved(map[string][]Elsewhere{
+		"skse/plugins/mod.json": {{Mod: "Mod - Settings", Hash: hashOf("JSON")}},
+		"skse/plugins/mod.ini":  {{Mod: "Mod - Settings", Hash: "different"}, {Mod: "Other", Hash: "x"}},
+	})
+	got := map[string]string{}
+	for _, s := range res.Sections {
+		for _, e := range s.Entries {
+			got[s.Status+" "+e.Path] = e.Detail
+		}
+	}
+	if d := got[`moved skse\plugins\Mod.json`]; d != "moved to Mod - Settings (same file)" {
+		t.Errorf("json: %q (%v)", d, got)
+	}
+	if d := got[`moved skse\plugins\Mod.ini`]; d != "a different version is in Mod - Settings and 1 other mods" {
+		t.Errorf("ini: %q", d)
+	}
+	if _, ok := got[`deleted textures\really\gone.dds`]; !ok {
+		t.Errorf("gone.dds should stay deleted: %v", got)
+	}
+	if res.Sections[0].Status != Deleted || res.Sections[1].Status != Moved {
+		t.Errorf("section order: %s, %s", res.Sections[0].Status, res.Sections[1].Status)
 	}
 }

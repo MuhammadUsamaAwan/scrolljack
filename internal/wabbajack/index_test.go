@@ -26,6 +26,8 @@ func TestBuildIndex(t *testing.T) {
 			{Type: InlineFile, To: `Profiles\Performance\modlist.txt`, SourceDataID: ptr("ml-perf")},
 			{Type: FromArchive, To: `mods\Main Mod\Main.esp`, Hash: "h1", Size: 10, ArchiveHashPath: []string{"A1", "Main.esp"}},
 			{Type: InlineFile, To: `mods\Main Mod\meta.ini`, SourceDataID: ptr("meta")},
+			// Separators and empty mods only have a meta.ini; they aren't mods.
+			{Type: InlineFile, To: `mods\Visuals_separator\meta.ini`, SourceDataID: ptr("meta")},
 			{Type: PatchedFromArchive, To: `MODS\main mod\Main.ini`, Hash: "h2", Size: 7, FromHash: ptr("h0"), PatchID: ptr("p1"), ArchiveHashPath: []string{"A1", "Main.ini"}},
 			{Type: CreateBSA, To: `mods\Packed\Packed.bsa`, TempID: ptr("T1"), FileStates: []FileState{{Path: "a.dds"}, {Path: "b.dds"}}},
 			{Type: FromArchive, To: `TEMP_BSA_FILES\T1\a.dds`, Size: 4, ArchiveHashPath: []string{"A2", "a.dds"}},
@@ -43,6 +45,7 @@ func TestBuildIndex(t *testing.T) {
 	files := map[string]string{
 		"ml-default": "# comment\n+Main Mod\n-Disabled Mod\n+Packed\n+Visuals_separator\n*DLC: Dawnguard\n",
 		"ml-perf":    "+Main Mod\n",
+		"meta":       "[General]\ninstallationFile=Main-1-0.7z\n",
 	}
 	idx, err := BuildIndex(ml, func(id string) ([]byte, error) {
 		s, ok := files[id]
@@ -77,7 +80,13 @@ func TestBuildIndex(t *testing.T) {
 	for _, m := range idx.Mods {
 		mods[m.Kind+":"+m.Name] = m
 	}
+	if _, ok := mods["mod:Visuals_separator"]; ok {
+		t.Error("a folder with only meta.ini must not become a mod")
+	}
 	main := mods["mod:Main Mod"]
+	if main.InstalledFrom != "Main-1-0.7z" {
+		t.Errorf("InstalledFrom = %q", main.InstalledFrom)
+	}
 	if len(main.Files) != 5 {
 		t.Errorf("Main Mod files = %+v (meta.ini must be skipped, case-insensitive merge)", main.Files)
 	}

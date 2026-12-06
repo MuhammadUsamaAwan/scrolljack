@@ -4,6 +4,7 @@
 package modcompare
 
 import (
+	"fmt"
 	"path"
 	"sort"
 	"strings"
@@ -15,6 +16,8 @@ import (
 // Statuses, in display order.
 const (
 	Deleted      = "deleted"
+	Moved        = "moved"
+	NotPackaged  = "not-packaged"
 	Replaced     = "replaced"
 	Modified     = "modified"
 	Added        = "added"
@@ -24,7 +27,9 @@ const (
 
 var sectionInfo = []struct{ status, title, help string }{
 	{Deleted, "Deleted", "In the archive and normally installed, but missing from the modlist: the list author removed them."},
+	{Moved, "Moved to another mod", "Missing from this mod, but the modlist installs a file at the same path in another mod."},
 	{Replaced, "Replaced", "The modlist has a different file at the same path."},
+	{NotPackaged, "Not packaged by Wabbajack", "Wabbajack leaves out logs, caches and a few similar files unless they still match an archive, so their absence doesn't mean the author removed them."},
 	{Modified, "Modified", "From this archive, but changed by the modlist."},
 	{Added, "Added", "Installed into this mod's folder but not from this archive."},
 	{Unchanged, "Unchanged", "Installed exactly as they are in the archive."},
@@ -39,6 +44,7 @@ type Installed struct {
 	Size        int64
 	ArchiveName string // archive it comes from, if any
 	ArchivePath string // its path inside that archive
+	Detail      string // e.g. what a transformed texture is converted to
 	Own         bool   // comes from the archive being compared
 }
 
@@ -47,6 +53,91 @@ type Entry struct {
 	ArchivePath string // path inside the compared archive ("" if not from it)
 	Size        int64
 	Detail      string
+	Hash        string // of the archive file, when known
+}
+
+// Elsewhere is a file at the same path in another mod of the modlist.
+type Elsewhere struct {
+	Mod  string
+	Hash string
+}
+
+// DeletedPaths lists the install paths of deleted files, for looking them
+// up in the rest of the modlist.
+func (r *Result) DeletedPaths() []string {
+	var out []string
+	for _, s := range r.Sections {
+		if s.Status == Deleted {
+			for _, e := range s.Entries {
+				out = append(out, e.Path)
+			}
+		}
+	}
+	return out
+}
+
+// MarkMoved moves deleted files that another mod installs at the same path
+// (keyed by normalized path) into the Moved section.
+func (r *Result) MarkMoved(found map[string][]Elsewhere) {
+	var moved []Entry
+	for i := range r.Sections {
+		s := &r.Sections[i]
+		if s.Status != Deleted {
+			continue
+		}
+		kept := s.Entries[:0]
+		for _, e := range s.Entries {
+			others := found[norm(e.Path)]
+			if len(others) == 0 {
+				kept = append(kept, e)
+				continue
+			}
+			o := others[0]
+			for _, c := range others {
+				if e.Hash != "" && c.Hash == e.Hash {
+					o = c
+					break
+				}
+			}
+			if e.Hash != "" && o.Hash == e.Hash {
+				e.Detail = "moved to " + o.Mod + " (same file)"
+			} else {
+				e.Detail = "a different version is in " + o.Mod
+			}
+			if len(others) > 1 {
+				e.Detail += fmt.Sprintf(" and %d other mods", len(others)-1)
+			}
+			moved = append(moved, e)
+		}
+		s.Entries = kept
+	}
+	if len(moved) == 0 {
+		return
+	}
+	var sections []Section
+	for _, s := range r.Sections {
+		if s.Status == Deleted && len(s.Entries) == 0 {
+			continue
+		}
+		sections = append(sections, s)
+		if s.Status == Deleted {
+			sections = append(sections, movedSection(moved))
+			moved = nil
+		}
+	}
+	if moved != nil { // no deletions left: insert where Deleted was
+		sections = append([]Section{movedSection(moved)}, sections...)
+	}
+	r.Sections = sections
+}
+
+func movedSection(entries []Entry) Section {
+	for _, s := range sectionInfo {
+		if s.status == Moved {
+			return Section{Status: Moved, Title: s.title, Help: s.help, Entries: entries}
+		}
+	}
+	return Section{Status: Moved, Entries: entries}
 }
 
 type Section struct {
@@ -140,6 +231,9 @@ func Compare(installed []Installed, ar *fomod.Archive, plan map[string]string) *
 			out[Modified] = append(out[Modified], e)
 		case in.Type == wabbajack.TransformedTexture:
 			e.Detail = "texture converted by the modlist"
+			if in.Detail != "" {
+				e.Detail += " (" + in.Detail + ")"
+			}
 			out[Modified] = append(out[Modified], e)
 		case af.Hash != "" && af.Hash != in.Hash:
 			e.Detail = "content differs"
@@ -183,11 +277,16 @@ func Compare(installed []Installed, ar *fomod.Archive, plan map[string]string) *
 		if installedThere && ((in.Own && norm(in.ArchivePath) == src) || (af.Hash != "" && af.Hash == in.Hash)) {
 			continue
 		}
-		e := Entry{Path: displayPath(dest, af.Path), ArchivePath: af.Path, Size: af.Size}
+		e := Entry{Path: displayPath(dest, af.Path), ArchivePath: af.Path, Size: af.Size, Hash: af.Hash}
 		if installedThere {
 			e.Path = in.Path
 			e.Detail = "the modlist has " + origin(in)
 			out[Replaced] = append(out[Replaced], e)
+			continue
+		}
+		if wabbajackSkips(dest) {
+			e.Detail = "Wabbajack skips this kind of file when it has changed"
+			out[NotPackaged] = append(out[NotPackaged], e)
 			continue
 		}
 		out[Deleted] = append(out[Deleted], e)
@@ -327,4 +426,27 @@ func sortedKeys(m map[string]string) []string {
 	}
 	sort.Strings(keys)
 	return keys
+}
+
+// wabbajackSkips mirrors the ignore steps of Wabbajack's MO2 compiler that
+// run after its archive matching (MO2Compiler.cs): such files reach the
+// modlist only if they are identical to an archive entry, so one that was
+// modified after install (a log, a cache) is silently left out. path is
+// relative to the mod folder, lower-case, '/' separated.
+func wabbajackSkips(p string) bool {
+	switch path.Ext(p) {
+	case ".log", ".pyc", ".html", ".bin", ".cache":
+		return true
+	}
+	base := path.Base(p)
+	if strings.HasSuffix(base, "portable.txt") || strings.HasSuffix(base, ".refcache") || base == "havokbehaviorpostprocess.exe" {
+		return true
+	}
+	full := "/" + p
+	for _, dir := range []string{"/temporary_logs/", "/gpucache/", "/sseedit cache/", "/edit scripts/export/"} {
+		if strings.Contains(full, dir) {
+			return true
+		}
+	}
+	return false
 }

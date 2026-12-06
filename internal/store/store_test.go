@@ -113,4 +113,13 @@ func TestUpgradeAndReindex(t *testing.T) {
 	if v, _ := s.IndexVersion(ctx, "new"); v != IndexVersion {
 		t.Errorf("new import index version = %d", v)
 	}
+
+	// FilesElsewhere finds a path in the list's other mods, case-insensitively.
+	found, err := s.FilesElsewhere(ctx, "new", -1, []string{`TEXTURES/X.DDS`, `missing.esp`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hits := found[`textures\x.dds`]; len(hits) != 1 || hits[0][0] != "Mod" || hits[0][1] != "h" || len(found) != 1 {
+		t.Errorf("found = %v", found)
+	}
 }

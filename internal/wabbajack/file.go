@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 )
 
 // File is an opened .wabbajack archive.
@@ -68,7 +69,18 @@ func (f *File) Modlist() (*Modlist, error) {
 	if ml.Name == "" && len(ml.Directives) == 0 {
 		return nil, errors.New("modlist definition is empty")
 	}
+	for i := range ml.Directives {
+		ml.Directives[i].Type = directiveType(ml.Directives[i].Type)
+	}
 	return &ml, nil
+}
+
+// directiveType normalizes a directive's "$type". Wabbajack 2.x wrote
+// names like "FromArchive, Wabbajack.Lib" and 3.x still writes
+// "MergedPatch, Wabbajack.Lib"; both forms are valid.
+func directiveType(t string) string {
+	t, _, _ = strings.Cut(t, ",")
+	return strings.TrimSpace(t)
 }
 
 var errNotFound = errors.New("not found")

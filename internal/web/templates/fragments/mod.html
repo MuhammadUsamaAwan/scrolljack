@@ -14,6 +14,9 @@
       {{if or .Title .Author .Version}}
       <div class="muted small">{{.Title}}{{if .Version}} · v{{.Version}}{{end}}{{if .Author}} · by {{.Author}}{{end}}</div>
       {{end}}
+      {{if eq .Kind "Bethesda"}}
+      <div class="muted small">Bethesda / Creation Club content: install it through the game's Creations menu.</div>
+      {{end}}
       {{if eq .Kind "GameFileSource"}}
       <div class="muted small">Copied from your game installation{{if .GameFile}}: <span class="mono">{{.GameFile}}</span>{{end}}</div>
       {{end}}

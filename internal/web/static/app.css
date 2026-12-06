@@ -309,3 +309,5 @@ details[open] > summary::before { transform: rotate(45deg); }
 .shared-list li:first-child { border-top: 0; }
 .tag.warn-tag { background: var(--warn-bg); color: var(--warn); }
 .also-used { margin: .25rem 0 0; }
+.st-moved .dot { background: var(--accent); }
+.chip.st-moved strong { color: var(--accent); }
