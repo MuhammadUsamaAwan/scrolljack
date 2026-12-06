@@ -67,6 +67,9 @@ func TestPlainArchive(t *testing.T) {
 		{Path: `meshes\d.nif`, Type: wabbajack.InlineFile, Hash: hashOf("AUTHOR"), Size: 6},
 		{Path: `extra.ini`, Type: wabbajack.InlineFile, Hash: hashOf("INI"), Size: 3},
 		{Path: `other.esp`, Type: wabbajack.FromArchive, Hash: hashOf("OTHER"), Size: 5, ArchiveName: "Other.zip", ArchivePath: "other.esp"},
+		// An empty plugin Wabbajack took from another mod's archive; this
+		// archive ships the same bytes.
+		{Path: `Empty.esp`, Type: wabbajack.FromArchive, Hash: hashOf("EMPTYPLUGIN"), Size: 11, ArchiveName: "Unrelated.zip", ArchivePath: "x.esp"},
 		// Identical copies: Wabbajack recorded dup1 as the source of dup2.
 		own(`dup2.dds`, `Data\dup1.dds`, "DUPE"),
 	}
@@ -77,6 +80,7 @@ func TestPlainArchive(t *testing.T) {
 		"Data/meshes/d.nif":   "ORIGNL",
 		"Data/dup1.dds":       "DUPE",
 		"Data/dup2.dds":       "DUPE",
+		"Data/Empty.esp":      "EMPTYPLUGIN",
 		"readme.txt":          "read me",
 	}, installed)
 
@@ -87,7 +91,7 @@ func TestPlainArchive(t *testing.T) {
 		Replaced:     {`meshes\d.nif`},
 		Modified:     {`textures\b.dds`},
 		Added:        {`extra.ini`, `other.esp`},
-		Unchanged:    {`Plugin.esp`, `dup2.dds`},
+		Unchanged:    {`Empty.esp`, `Plugin.esp`, `dup2.dds`},
 		NotInstalled: {"readme.txt"},
 	}
 	for status, w := range want {
@@ -100,7 +104,7 @@ func TestPlainArchive(t *testing.T) {
 	}
 	for _, s := range res.Sections {
 		for _, e := range s.Entries {
-			if s.Status == Unchanged && e.Detail != "" {
+			if s.Status == Unchanged && e.Detail != "" && e.Path != "Empty.esp" {
 				t.Errorf("unchanged %s should not be flagged: %q", e.Path, e.Detail)
 			}
 			if s.Status == Replaced && !strings.Contains(e.Detail, "added by the modlist author") {

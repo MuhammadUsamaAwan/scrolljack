@@ -67,6 +67,7 @@ Options:
 4. **Mods:** grouped by separator in Mod Organizer order. Search, hide disabled mods, expand/collapse all. Open a mod to see:
    - its download(s): file name, size, Nexus page / manual / mod manager links, direct URLs, manual download instructions, or the game file it's copied from;
    - its files, with the archive each file comes from. **Inline** files can be viewed or downloaded.
+   - Wabbajack copies each file from *any* archive containing the same bytes, so a mod can pull a few files (empty plugins, shared textures) from archives that belong to other mods. Those are listed separately as *identical files from other mods' archives* and aren't counted as downloads for the mod.
 5. **Patched files:** for a **patched** file, click *Apply patch* and choose the original file. Scrolljack checks it's the right source, applies the patch, verifies the result against the modlist's hash, and shows a diff for text files. Use xEdit / NifSkope for binary changes.
 6. **Compare with archive:** choose the mod's downloaded archive (zip, 7z or rar) to see exactly what the modlist changed:
    - **Deleted** files the archive normally installs but the modlist removed, and **Replaced** files the modlist swapped for its own;

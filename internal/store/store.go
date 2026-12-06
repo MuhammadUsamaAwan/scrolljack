@@ -78,25 +78,66 @@ func (s *Store) Import(ctx context.Context, id, sourceName string, ml *wabbajack
 	}
 	defer tx.Rollback()
 
-	var downloadSize, installSize int64
-	for _, a := range idx.Archives {
-		downloadSize += a.Size
-	}
-	for _, m := range idx.Mods {
-		for _, f := range m.Files {
-			installSize += f.Size
-		}
-	}
-
+	downloadSize, installSize := sizes(idx)
 	_, err = tx.ExecContext(ctx, `INSERT INTO modlists
-		(id, name, author, description, website, readme, image, game_type, version, wabbajack_version, is_nsfw, source_name, download_size, install_size, archive_count, has_source_paths)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+		(id, name, author, description, website, readme, image, game_type, version, wabbajack_version, is_nsfw, source_name, download_size, install_size, archive_count, index_version)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		id, nonEmpty(ml.Name, sourceName), ml.Author, ml.Description, ml.Website, ml.Readme, ml.Image, ml.GameType,
-		ml.Version, ml.WabbajackVersion, ml.IsNSFW, sourceName, downloadSize, installSize, len(idx.Archives))
+		ml.Version, ml.WabbajackVersion, ml.IsNSFW, sourceName, downloadSize, installSize, len(idx.Archives), IndexVersion)
 	if err != nil {
 		return fmt.Errorf("saving modlist: %w", err)
 	}
+	if err := insertContents(ctx, tx, id, idx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
 
+// Reindex replaces everything derived from a modlist's .wabbajack file
+// (profiles, mods, files, archives) after the import logic improved. Mod
+// and file ids change.
+func (s *Store) Reindex(ctx context.Context, id string, idx *wabbajack.Index) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, table := range []string{"profiles", "mods", "archives"} {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE modlist_id = ?`, id); err != nil {
+			return err
+		}
+	}
+	downloadSize, installSize := sizes(idx)
+	if _, err := tx.ExecContext(ctx, `UPDATE modlists SET download_size = ?, install_size = ?, archive_count = ?, index_version = ?
+		WHERE id = ?`, downloadSize, installSize, len(idx.Archives), IndexVersion, id); err != nil {
+		return err
+	}
+	if err := insertContents(ctx, tx, id, idx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// IndexVersion returns the version of the import logic that indexed a modlist.
+func (s *Store) IndexVersion(ctx context.Context, id string) (int, error) {
+	var v int
+	err := s.db.QueryRowContext(ctx, `SELECT index_version FROM modlists WHERE id = ?`, id).Scan(&v)
+	return v, notFound(err)
+}
+
+func sizes(idx *wabbajack.Index) (download, install int64) {
+	for _, a := range idx.Archives {
+		download += a.Size
+	}
+	for _, m := range idx.Mods {
+		for _, f := range m.Files {
+			install += f.Size
+		}
+	}
+	return download, install
+}
+
+func insertContents(ctx context.Context, tx *sql.Tx, id string, idx *wabbajack.Index) error {
 	insArchive, err := tx.PrepareContext(ctx, `INSERT INTO archives
 		(modlist_id, hash, name, size, kind, title, author, version, description, url, prompt, nexus_game, nexus_mod_id, nexus_file_id, game_file)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`)
@@ -125,7 +166,7 @@ func (s *Store) Import(ctx context.Context, id, sourceName string, ml *wabbajack
 	if err != nil {
 		return err
 	}
-	insModArchive, err := tx.PrepareContext(ctx, `INSERT OR IGNORE INTO mod_archives (mod_id, archive_id, position) VALUES (?, ?, ?)`)
+	insModArchive, err := tx.PrepareContext(ctx, `INSERT OR IGNORE INTO mod_archives (mod_id, archive_id, position, files, bytes, patched, home) VALUES (?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		return err
 	}
@@ -149,9 +190,9 @@ func (s *Store) Import(ctx context.Context, id, sourceName string, ml *wabbajack
 				return fmt.Errorf("saving files of %s: %w", m.Name, err)
 			}
 		}
-		for i, h := range m.ArchiveHashes {
-			if aid, ok := archiveIDs[h]; ok {
-				if _, err := insModArchive.ExecContext(ctx, modID, aid, i); err != nil {
+		for i, u := range m.Archives {
+			if aid, ok := archiveIDs[u.Hash]; ok {
+				if _, err := insModArchive.ExecContext(ctx, modID, aid, i, u.Files, u.Bytes, u.Patched, u.Home); err != nil {
 					return err
 				}
 			}
@@ -197,8 +238,7 @@ func (s *Store) Import(ctx context.Context, id, sourceName string, ml *wabbajack
 			}
 		}
 	}
-
-	return tx.Commit()
+	return nil
 }
 
 func (s *Store) DeleteModlist(ctx context.Context, id string) error {
@@ -235,75 +275,4 @@ func nonEmpty(a, b string) string {
 		return a
 	}
 	return b
-}
-
-// HasSourcePaths reports whether mod files of a modlist record the path of
-// their source inside the archive (lists imported before v2 don't).
-func (s *Store) HasSourcePaths(ctx context.Context, modlistID string) (bool, error) {
-	var v bool
-	err := s.db.QueryRowContext(ctx, `SELECT has_source_paths FROM modlists WHERE id = ?`, modlistID).Scan(&v)
-	return v, notFound(err)
-}
-
-// BackfillSourcePaths fills in archive_path for a modlist imported before
-// source paths were recorded.
-func (s *Store) BackfillSourcePaths(ctx context.Context, modlistID string, idx *wabbajack.Index) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-
-	modIDs := map[string]int64{}
-	rows, err := tx.QueryContext(ctx, `SELECT id, kind, name FROM mods WHERE modlist_id = ?`, modlistID)
-	if err != nil {
-		return err
-	}
-	for rows.Next() {
-		var id int64
-		var kind, name string
-		if err := rows.Scan(&id, &kind, &name); err != nil {
-			rows.Close()
-			return err
-		}
-		modIDs[kind+"\x00"+strings.ToLower(name)] = id
-	}
-	rows.Close()
-
-	update, err := tx.PrepareContext(ctx, `UPDATE mod_files SET archive_path = ? WHERE id = ?`)
-	if err != nil {
-		return err
-	}
-	for _, m := range idx.Mods {
-		modID, ok := modIDs[m.Kind+"\x00"+strings.ToLower(m.Name)]
-		if !ok {
-			continue
-		}
-		fileIDs := map[string]int64{}
-		rows, err := tx.QueryContext(ctx, `SELECT id, path FROM mod_files WHERE mod_id = ?`, modID)
-		if err != nil {
-			return err
-		}
-		for rows.Next() {
-			var id int64
-			var p string
-			if err := rows.Scan(&id, &p); err != nil {
-				rows.Close()
-				return err
-			}
-			fileIDs[p] = id
-		}
-		rows.Close()
-		for _, f := range m.Files {
-			if id, ok := fileIDs[f.Path]; ok && f.ArchivePath != "" {
-				if _, err := update.ExecContext(ctx, f.ArchivePath, id); err != nil {
-					return err
-				}
-			}
-		}
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE modlists SET has_source_paths = 1 WHERE id = ?`, modlistID); err != nil {
-		return err
-	}
-	return tx.Commit()
 }

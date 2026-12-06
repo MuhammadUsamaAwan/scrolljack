@@ -302,3 +302,10 @@ details[open] > summary::before { transform: rotate(45deg); }
 .st-added .dot { background: var(--ok); }
 .chip.st-added strong { color: var(--ok); }
 .csection.flash { outline: 2px solid var(--accent); }
+
+/* Archives a mod borrows identical files from */
+.shared-list { list-style: none; padding: 0; margin: .3rem 0 0; font-size: .88rem; }
+.shared-list li { padding: .2rem 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+.shared-list li:first-child { border-top: 0; }
+.tag.warn-tag { background: var(--warn-bg); color: var(--warn); }
+.also-used { margin: .25rem 0 0; }
