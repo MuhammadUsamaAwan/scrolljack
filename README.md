@@ -39,7 +39,7 @@ Options:
 | Flag | Default | |
 |---|---|---|
 | `-addr` | `127.0.0.1:7878` | Listen address (loopback only). Falls back to a free port if taken. |
-| `-data` | `<config dir>/scrolljack` | Where the library is stored. |
+| `-data` | `scrolljack-data` next to the executable | Where the library is stored. See [Data location](#data-location). |
 | `-no-browser` | `false` | Don't open the browser on start. |
 
 ### Layout
@@ -68,6 +68,10 @@ Options:
 7. **Outside the mods folder:** files installed into the game root, `Stock Game`, tools, etc. are listed too.
 8. **Export guide:** download the selected profile as a Markdown guide with every mod and its download links.
 
-Data location: `%AppData%\scrolljack` on Windows, `~/.config/scrolljack` on Linux, `~/Library/Application Support/scrolljack` on macOS. Scrolljack keeps a copy of each imported `.wabbajack` there and reads data from it as needed.
+## Data location
 
-> Upgrading from 0.1.x: the library format changed, so re-import your modlists. You can delete the old `db.sqlite` and `modlists/` folder from the data location.
+Scrolljack is portable: it keeps its library in a `scrolljack-data` folder next to the executable, so you can move the folder or carry it on a USB stick. It keeps a copy of each imported `.wabbajack` there and reads data from it as needed.
+
+If that folder can't be used (the executable is somewhere read-only like `Program Files`, or it's a temporary `go run` build), Scrolljack falls back to `%AppData%\scrolljack` on Windows, `~/.config/scrolljack` on Linux, or `~/Library/Application Support/scrolljack` on macOS. The console prints which folder is in use. Pass `-data <folder>` to choose one yourself.
+
+> Upgrading from 0.1.x: the library format changed, so re-import your modlists. You can delete the old `db.sqlite` and `modlists/` folder from the config folder listed above.

@@ -15,7 +15,6 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -57,11 +56,9 @@ func run(addr, dataDir string, openBrowser bool) error {
 	}
 
 	if dataDir == "" {
-		cfg, err := os.UserConfigDir()
-		if err != nil {
+		if dataDir, err = defaultDataDir(); err != nil {
 			return err
 		}
-		dataDir = filepath.Join(cfg, "scrolljack")
 	}
 	if err := os.MkdirAll(dataDir, 0o755); err != nil {
 		return err
