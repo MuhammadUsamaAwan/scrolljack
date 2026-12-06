@@ -140,7 +140,16 @@ func Parse(raw []byte) (*Config, error) {
 		dec = xml.NewDecoder(utf8)
 		dec.CharsetReader = func(_ string, in io.Reader) (io.Reader, error) { return in, nil }
 	} else {
-		dec.CharsetReader = charset.NewReaderLabel
+		// Many scripts declare encoding="UTF-16" but are saved as UTF-8 (or
+		// plain ASCII) without a BOM. Real UTF-16 is full of NUL bytes.
+		utf8Body := !bytes.Contains(raw, []byte{0})
+		dec.CharsetReader = func(label string, in io.Reader) (io.Reader, error) {
+			l := strings.ToLower(label)
+			if utf8Body && (strings.Contains(l, "utf-16") || strings.Contains(l, "utf16") || l == "unicode" || l == "ucs-2") {
+				return in, nil
+			}
+			return charset.NewReaderLabel(label, in)
+		}
 	}
 	dec.Strict = false
 

@@ -60,6 +60,7 @@ type ModFile struct {
 	PatchID     string // patch entry inside the .wabbajack zip
 	FromHash    string // expected hash of the file a patch applies to
 	ArchiveHash string // first archive the file comes from, if any
+	ArchivePath string // path of the source file inside that archive
 	BSAFiles    int    // number of files packed, for CreateBSA
 }
 
@@ -251,6 +252,9 @@ func modFile(d *Directive, rel string) ModFile {
 	}
 	if len(d.ArchiveHashPath) > 0 {
 		f.ArchiveHash = d.ArchiveHashPath[0]
+	}
+	if len(d.ArchiveHashPath) > 1 {
+		f.ArchivePath = d.ArchiveHashPath[1]
 	}
 	return f
 }

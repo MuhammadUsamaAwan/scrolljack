@@ -223,12 +223,13 @@ type ModFile struct {
 	PatchID     string
 	FromHash    string
 	ArchiveHash string
+	ArchivePath string
 	ArchiveName string
 	BSAFiles    int
 }
 
 const modFileCols = `f.id, f.mod_id, m.modlist_id, f.path, f.type, f.hash, f.size, f.data_id, f.patch_id, f.from_hash,
-	f.archive_hash, IFNULL(a.name, ''), f.bsa_files`
+	f.archive_hash, f.archive_path, IFNULL(a.name, ''), f.bsa_files`
 
 const modFileFrom = ` FROM mod_files f JOIN mods m ON m.id = f.mod_id
 	LEFT JOIN archives a ON a.modlist_id = m.modlist_id AND a.hash = f.archive_hash AND f.archive_hash != ''`
@@ -236,7 +237,7 @@ const modFileFrom = ` FROM mod_files f JOIN mods m ON m.id = f.mod_id
 func scanModFile(sc interface{ Scan(...any) error }) (ModFile, error) {
 	var f ModFile
 	err := sc.Scan(&f.ID, &f.ModID, &f.ModlistID, &f.Path, &f.Type, &f.Hash, &f.Size, &f.DataID, &f.PatchID,
-		&f.FromHash, &f.ArchiveHash, &f.ArchiveName, &f.BSAFiles)
+		&f.FromHash, &f.ArchiveHash, &f.ArchivePath, &f.ArchiveName, &f.BSAFiles)
 	return f, err
 }
 

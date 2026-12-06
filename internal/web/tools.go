@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"errors"
+	"log"
 	"net/http"
 	"os"
 	"path"
@@ -145,6 +146,7 @@ type fomodPage struct {
 	Result        *fomod.Result
 	UploadName    string
 	MatchedName   string // modlist archive the upload matches, if any
+	ComparedName  string // modlist archive whose installed files were compared
 	ExpectedNames []string
 	Elapsed       string
 	Error         string
@@ -177,24 +179,30 @@ func (s *Server) handleFomod(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
+	names := map[string]string{}
+	matched := ""
 	for _, a := range archives {
+		names[a.Hash] = a.Name
 		if a.Hash == uploadHash {
-			page.MatchedName = a.Name
+			page.MatchedName, matched = a.Name, a.Hash
 		}
 		if a.Kind != "GameFileSource" {
 			page.ExpectedNames = append(page.ExpectedNames, a.Name)
 		}
 	}
 
+	// Lists imported by older versions don't record where each file came
+	// from inside its archive; that's the strongest evidence, so fill it in.
+	if err := s.ensureSourcePaths(ctx, mod.ModlistID); err != nil {
+		log.Printf("fomod: recording source paths for %s: %v", mod.ModlistID, err)
+	}
 	files, err := s.store.ModFiles(ctx, mod.ID)
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	installed := make(map[string]string, len(files))
 	sizes := make(map[int64]bool, len(files))
 	for _, f := range files {
-		installed[fomod.NormalizeInstalled(f.Path)] = f.Hash
 		sizes[f.Size] = true
 	}
 
@@ -203,6 +211,16 @@ func (s *Server) handleFomod(w http.ResponseWriter, r *http.Request) {
 		page.Error = err.Error()
 		s.tmpl.fragment(w, "fomod_result", page)
 		return
+	}
+	own := ownArchive(files, ar, matched)
+	page.ComparedName = names[own]
+	installed := make(map[string]fomod.Installed, len(files))
+	for _, f := range files {
+		in := fomod.Installed{Hash: f.Hash, Own: f.ArchiveHash != "" && (own == "" || f.ArchiveHash == own)}
+		if in.Own && f.ArchivePath != "" {
+			in.Src, _ = ar.Rel(f.ArchivePath)
+		}
+		installed[fomod.NormalizeInstalled(f.Path)] = in
 	}
 	page.Result = fomod.Detect(cfg, ar, installed, s.fileActive(ctx, mod.ModlistID))
 	page.Elapsed = since(start)
@@ -232,4 +250,64 @@ func (s *Server) fileActive(ctx context.Context, modlistID string) func(string) 
 		cache[key] = v
 		return v
 	}
+}
+
+// ownArchive picks which of the mod's archives the uploaded one stands for:
+// the exact match if there is one, otherwise the archive whose recorded
+// source paths best agree with the upload's contents (e.g. a newer version).
+// "" means it can't tell, and every archive-sourced file is compared.
+func ownArchive(files []store.ModFile, ar *fomod.Archive, matched string) string {
+	if matched != "" {
+		return matched
+	}
+	inArchive := make(map[string]bool, len(ar.Paths))
+	for _, p := range ar.Paths {
+		inArchive[p] = true
+	}
+	hits := map[string]int{}
+	for _, f := range files {
+		if f.ArchiveHash == "" {
+			continue
+		}
+		hits[f.ArchiveHash] += 0
+		if rel, ok := ar.Rel(f.ArchivePath); ok && inArchive[rel] {
+			hits[f.ArchiveHash]++
+		}
+	}
+	best, bestHits := "", 0
+	for h, n := range hits {
+		if n > bestHits || (n == bestHits && h < best) {
+			best, bestHits = h, n
+		}
+	}
+	if bestHits == 0 && len(hits) != 1 {
+		return ""
+	}
+	return best
+}
+
+// ensureSourcePaths backfills in-archive source paths for a modlist imported
+// before they were recorded, by re-reading its .wabbajack file once.
+func (s *Server) ensureSourcePaths(ctx context.Context, modlistID string) error {
+	if ok, err := s.store.HasSourcePaths(ctx, modlistID); err != nil || ok {
+		return err
+	}
+	s.importMu.Lock()
+	defer s.importMu.Unlock()
+	if ok, err := s.store.HasSourcePaths(ctx, modlistID); err != nil || ok {
+		return err
+	}
+	f, err := s.wabbajackFile(modlistID)
+	if err != nil {
+		return err
+	}
+	ml, err := f.Modlist()
+	if err != nil {
+		return err
+	}
+	idx, err := wabbajack.BuildIndex(ml, func(id string) ([]byte, error) { return f.ReadEntry(id, 64<<20) })
+	if err != nil {
+		return err
+	}
+	return s.store.BackfillSourcePaths(ctx, modlistID, idx)
 }
