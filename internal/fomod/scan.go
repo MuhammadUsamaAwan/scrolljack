@@ -11,13 +11,22 @@ import (
 	"scrolljack/internal/wabbajack"
 )
 
-var ErrNoFomod = errors.New("this archive has no FOMOD installer (fomod/ModuleConfig.xml not found)")
+// File is one file in a scanned archive.
+type File struct {
+	Path  string // as stored, '/' separated
+	Lower string // normalized lower-case path
+	Size  int64
+	Hash  string // only set for files whose size matched an installed file
+}
 
-// Archive is the content of a mod archive relative to its FOMOD root.
+// Archive is a scanned mod archive. Paths and Hashes are relative to the
+// FOMOD root (the folder containing "fomod/"), which is what installer
+// scripts refer to; Files lists everything with archive-relative paths.
 type Archive struct {
 	Root   string            // lower-case folder containing "fomod/", "" for the archive root
 	Hashes map[string]string // lower-case '/' path -> hash; only for hashed files
-	Paths  []string          // every file, lower-case '/' path
+	Paths  []string          // every file under Root, lower-case '/' path
+	Files  []File            // every file in the archive
 }
 
 // Rel converts a path inside the archive (as recorded by Wabbajack) to the
@@ -35,22 +44,20 @@ func (a *Archive) Rel(archivePath string) (string, bool) {
 
 const maxConfigSize = 16 << 20
 
-// Scan reads a mod archive once: it finds the FOMOD script and hashes every
-// file whose size matches one of wantSizes (files of any other size can't be
-// identical to an installed file, so hashing them is wasted work).
+// Scan reads a mod archive once: it lists every file, reads the FOMOD script
+// if there is one (cfg is nil otherwise), and hashes every file whose size
+// matches one of wantSizes (files of any other size can't be identical to an
+// installed file, so hashing them is wasted work).
 func Scan(archivePath string, wantSizes map[int64]bool) (*Config, *Archive, error) {
-	type file struct {
-		path, hash string
-	}
 	var (
-		files      []file
+		files      []File
 		configRaw  []byte
 		configPath string
 	)
 	err := archive.Walk(archivePath, func(e archive.Entry, open func() (io.ReadCloser, error)) error {
-		lower := strings.ToLower(e.Path)
-		isConfig := path.Base(lower) == "moduleconfig.xml" && path.Base(path.Dir(lower)) == "fomod"
-		if isConfig && (configPath == "" || strings.Count(lower, "/") < strings.Count(configPath, "/")) {
+		f := File{Path: e.Path, Lower: normalize(e.Path), Size: e.Size}
+		isConfig := path.Base(f.Lower) == "moduleconfig.xml" && path.Base(path.Dir(f.Lower)) == "fomod"
+		if isConfig && (configPath == "" || strings.Count(f.Lower, "/") < strings.Count(configPath, "/")) {
 			if e.Size > maxConfigSize {
 				return errors.New("ModuleConfig.xml is unreasonably large")
 			}
@@ -60,17 +67,17 @@ func Scan(archivePath string, wantSizes map[int64]bool) (*Config, *Archive, erro
 			}
 			defer rc.Close()
 			configRaw, err = io.ReadAll(rc)
-			configPath = lower
+			configPath = f.Lower
+			files = append(files, f)
 			return err
 		}
-		f := file{path: lower}
 		if wantSizes[e.Size] {
 			rc, err := open()
 			if err != nil {
 				return err
 			}
 			defer rc.Close()
-			if f.hash, err = wabbajack.HashReader(rc); err != nil {
+			if f.Hash, err = wabbajack.HashReader(rc); err != nil {
 				return err
 			}
 		}
@@ -80,29 +87,31 @@ func Scan(archivePath string, wantSizes map[int64]bool) (*Config, *Archive, erro
 	if err != nil {
 		return nil, nil, err
 	}
-	if configPath == "" {
-		return nil, nil, ErrNoFomod
-	}
-	cfg, err := Parse(configRaw)
-	if err != nil {
-		return nil, nil, err
+
+	var cfg *Config
+	prefix := ""
+	if configPath != "" {
+		if cfg, err = Parse(configRaw); err != nil {
+			return nil, nil, err
+		}
+		// Paths in the script are relative to the folder that contains "fomod".
+		if root := path.Dir(path.Dir(configPath)); root != "." {
+			prefix = root + "/"
+		}
 	}
 
-	// Paths in the script are relative to the folder that contains "fomod".
-	root := path.Dir(path.Dir(configPath))
-	prefix := ""
-	if root != "." {
-		prefix = root + "/"
-	}
-	a := &Archive{Root: strings.TrimSuffix(prefix, "/"), Hashes: map[string]string{}}
+	a := &Archive{Root: strings.TrimSuffix(prefix, "/"), Hashes: map[string]string{}, Files: files}
 	for _, f := range files {
-		if !strings.HasPrefix(f.path, prefix) {
+		if !strings.HasPrefix(f.Lower, prefix) {
 			continue
 		}
-		rel := strings.TrimPrefix(f.path, prefix)
+		rel := strings.TrimPrefix(f.Lower, prefix)
+		if cfg != nil && strings.HasPrefix(rel, "fomod/") {
+			continue // the installer's own files are never installed
+		}
 		a.Paths = append(a.Paths, rel)
-		if f.hash != "" {
-			a.Hashes[rel] = f.hash
+		if f.Hash != "" {
+			a.Hashes[rel] = f.Hash
 		}
 	}
 	sort.Strings(a.Paths)

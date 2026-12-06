@@ -237,7 +237,7 @@ func TestEndToEnd(t *testing.T) {
 
 	_, body = c.get("/mods/" + coolMod)
 	mustContain(t, "mod fragment", body, "Cool Mod-123-1-0.7z", "https://www.nexusmods.com/skyrimspecialedition/mods/123",
-		"file_id=456", "Detect FOMOD options", "Modder")
+		"file_id=456", "Compare with archive", "Modder")
 
 	_, body = c.get("/mods/" + coolMod + "/files")
 	mustContain(t, "files", body, `CoolMod.esp`, `textures\cool.dds`, "Apply patch", "patched")
@@ -257,12 +257,14 @@ func TestEndToEnd(t *testing.T) {
 		t.Errorf("patched output = %q", out)
 	}
 
-	// FOMOD detection.
-	status, body = c.upload("/mods/"+coolMod+"/fomod", "archive", fomodArchive(t))
+	// Compare with the archive, including FOMOD detection.
+	status, body = c.upload("/mods/"+coolMod+"/compare", "archive", fomodArchive(t))
 	if status != 200 {
-		t.Fatalf("fomod: %d %s", status, body)
+		t.Fatalf("compare: %d %s", status, body)
 	}
-	mustContain(t, "fomod", body, "Cool Mod", "Style B", "certain", "not the exact archive")
+	mustContain(t, "compare", body, "Installer choices", "Style B", "certain", "not the exact archive",
+		"Unchanged", `textures\cool.dds`, "Not installed by design", "not part of the chosen installer options",
+		"Added", `SKSE\cool.ini`, "not found in the archive you chose")
 	if regexp.MustCompile(`selected[^"]*"><span class="mark">✓</span>\s*<span class="pname">Style A`).MatchString(body) {
 		t.Error("Style A should not be selected")
 	}

@@ -32,9 +32,9 @@
 
   {{if and .Archives (eq .Mod.Kind "mod")}}
   <details class="sub">
-    <summary>Detect FOMOD options</summary>
-    <form class="tool" method="post" action="/mods/{{.Mod.ID}}/fomod" enctype="multipart/form-data" data-async>
-      <p class="muted small">Wabbajack doesn't record installer choices. Choose this mod's downloaded archive (zip, 7z or rar) and Scrolljack will compare each installer option with the files the modlist installs. Nothing is uploaded anywhere: the file stays on this computer.</p>
+    <summary>Compare with archive</summary>
+    <form class="tool" method="post" action="/mods/{{.Mod.ID}}/compare" enctype="multipart/form-data" data-async>
+      <p class="muted small">Choose this mod's downloaded archive (zip, 7z or rar) to see exactly what the modlist changed: files it deleted, replaced, modified or added. For FOMOD installers you'll also see which options were most likely picked. The file stays on this computer.</p>
       <label class="btn file"><input type="file" name="archive" accept=".zip,.7z,.rar" required data-autosubmit> Choose archive…</label>
     </form>
     <div class="result"></div>

@@ -117,7 +117,7 @@ func (s *Server) Handler(addr string) http.Handler {
 	mux.HandleFunc("POST /modlists/{id}/delete", s.handleDeleteModlist)
 	mux.HandleFunc("GET /mods/{id}", s.handleMod)
 	mux.HandleFunc("GET /mods/{id}/files", s.handleModFiles)
-	mux.HandleFunc("POST /mods/{id}/fomod", s.handleFomod)
+	mux.HandleFunc("POST /mods/{id}/compare", s.handleCompare)
 	mux.HandleFunc("GET /files/{id}", s.handleFileDownload)
 	mux.HandleFunc("POST /files/{id}/patch", s.handlePatch)
 	mux.HandleFunc("GET /patched/{token}", s.handlePatchedDownload)

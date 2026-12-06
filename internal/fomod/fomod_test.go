@@ -328,9 +328,9 @@ func TestMislabelledUTF16(t *testing.T) {
 }
 
 func TestNoFomod(t *testing.T) {
-	archive := writeZip(t, map[string][]byte{"plain/file.esp": []byte("x")})
-	if _, _, err := Scan(archive, nil); err != ErrNoFomod {
-		t.Fatalf("err = %v, want ErrNoFomod", err)
+	cfg, ar, err := Scan(writeZip(t, map[string][]byte{"Data/plain.esp": []byte("x")}), nil)
+	if err != nil || cfg != nil || len(ar.Files) != 1 || ar.Files[0].Path != "Data/plain.esp" {
+		t.Fatalf("cfg %v, files %+v, err %v", cfg, ar, err)
 	}
 }
 

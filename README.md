@@ -68,7 +68,12 @@ Options:
    - its download(s): file name, size, Nexus page / manual / mod manager links, direct URLs, manual download instructions, or the game file it's copied from;
    - its files, with the archive each file comes from. **Inline** files can be viewed or downloaded.
 5. **Patched files:** for a **patched** file, click *Apply patch* and choose the original file. Scrolljack checks it's the right source, applies the patch, verifies the result against the modlist's hash, and shows a diff for text files. Use xEdit / NifSkope for binary changes.
-6. **Detect FOMOD options:** Wabbajack doesn't record installer choices. Choose the mod's archive (zip, 7z or rar) and Scrolljack compares every installer option with the files the modlist installs. Each choice is labelled *certain*, *likely* or *guess*, and you'll see how many of the mod's files the detected choices reproduce. It also warns if the archive isn't the exact one the modlist uses.
+6. **Compare with archive:** choose the mod's downloaded archive (zip, 7z or rar) to see exactly what the modlist changed:
+   - **Deleted** files the archive normally installs but the modlist removed, and **Replaced** files the modlist swapped for its own;
+   - **Modified** (patched or converted) and **Added** files (author's own files, other archives, generated BSAs);
+   - unchanged files and files never meant to be installed (unchosen installer options, readmes outside `Data`), collapsed.
+
+   For FOMOD installers it also infers which options were picked by simulating the installer against the modlist's files. Each choice is labelled *certain*, *no effect* (every option installs the same files) or *unsure* (with the equally good alternatives listed). It warns if the archive isn't the exact one the modlist uses.
 7. **Outside the mods folder:** files installed into the game root, `Stock Game`, tools, etc. are listed too.
 8. **Export guide:** download the selected profile as a Markdown guide with every mod and its download links.
 

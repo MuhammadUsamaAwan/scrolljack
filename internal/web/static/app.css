@@ -283,3 +283,22 @@ details[open] > summary::before { transform: rotate(45deg); }
   .files th:nth-child(3), .files td:nth-child(3) { display: none; }
 }
 .tool .btn.file + a { margin-left: .8rem; }
+
+/* Archive comparison */
+.compare-head { margin-bottom: .6rem; }
+.compare-head p { margin: .4rem 0; }
+.summary { display: flex; flex-wrap: wrap; gap: .4rem; }
+.summary .chip { gap: .4rem; cursor: pointer; font: inherit; font-size: .82rem; }
+.summary .chip:hover { border-color: var(--accent); }
+.csection { scroll-margin-top: 130px; margin: .5rem 0; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
+.csection > summary { padding: .45rem .7rem; font-weight: 600; font-size: .92rem; }
+.csection > .help, .csection > .table-wrap, .csection > p, .csection > .fomod { margin: 0 .7rem .6rem; }
+.csection .dot { display: inline-block; width: .55rem; height: .55rem; border-radius: 50%; margin-right: .45rem; background: var(--muted); }
+.st-deleted .dot, .chip.st-deleted strong { background: none; color: var(--danger); }
+.st-deleted .dot { background: var(--danger); }
+.st-replaced .dot { background: var(--warn); }
+.chip.st-replaced strong, .chip.st-modified strong { color: var(--warn); }
+.st-modified .dot { background: #b38600; }
+.st-added .dot { background: var(--ok); }
+.chip.st-added strong { color: var(--ok); }
+.csection.flash { outline: 2px solid var(--accent); }
