@@ -1,3 +1,4 @@
-build
-node_modules
-frontend/dist
+/scrolljack
+/scrolljack.exe
+/dist/
+/scrolljack-data/

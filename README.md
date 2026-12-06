@@ -1,42 +1,77 @@
 # 📜 Scrolljack
 
-Scrolljack is a desktop application built with [Wails](https://wails.io/) that transforms your <code>.wabbajack</code> files into readable modding guides
+Scrolljack turns your `.wabbajack` files into readable modding guides: every mod, where to download it, which files it installs, and which FOMOD options were picked.
+
+It's a single program with no dependencies. It runs a small local server and opens the UI in your browser. Nothing leaves your computer.
 
 ## Installation
 
-- **For Windows:** [Download EXE](https://github.com/MuhammadUsamaAwan/scrolljack/releases/download/v0.1.0/scrolljack.exe)
-- **For Linux:** [Download Binary](https://github.com/MuhammadUsamaAwan/scrolljack/releases/download/v0.1.0/scrolljack)
+Download the binary for your system from the [latest release](https://github.com/MuhammadUsamaAwan/scrolljack/releases/latest) and run it.
 
-## Installation (Development)
+- **Windows:** `scrolljack-windows-amd64.exe`
+- **Linux:** `scrolljack-linux-amd64` (`chmod +x` it first)
+- **macOS:** `scrolljack-darwin-arm64` / `scrolljack-darwin-amd64`
 
-### Prerequisites
+Scrolljack opens `http://127.0.0.1:7878` in your default browser. Running it a second time just reopens the page. To stop it, use **Quit** in the top right, close the console window, or press `Ctrl+C`.
 
-- [Go 1.23+](https://go.dev/)
-- CGO enabled
-- [Node.js 22+](https://nodejs.org/)
-- [Wails CLI](https://wails.io/)
+## Development
 
-### Local Development
+The only prerequisite is [Go 1.26+](https://go.dev/). No cgo, Node or Wails.
 
 ```bash
 git clone https://github.com/MuhammadUsamaAwan/scrolljack.git
 cd scrolljack
-cd frontend
-pnpm install
-cd ..
-wails dev
+go run .          # start and open the browser
+go test ./...     # run the tests
 ```
 
-## How to Use
+Build release binaries for every platform from any machine:
 
-1. Launch Scrolljack.
-2. Select your <code>.wabbajack</code> file.
-3. The import process may take a few seconds to several minutes depending on the size of the modlist and your CPU.
-4. Once you see the **Modlist import completed** message, navigate to the **Modlists** page.
-5. On this page, you can; View your imported modlists, Search for modlists, Delete modlists.
-6. Click on a modlist to open its **Details Page**; Switch between profiles, Download profile files, Browse mods organized by separators.
-7. Clicking on the mod will reveal it's archive(s) with links and **Show/Hide Files** files button.
-8. You can download individual **Inline** and **RemappedInline** files.
-9. If a file is marked as **PatchedFromArchive**, you can apply its patch; Select the original file, The patch is applied and saved to your Downloads folder, For text files, you'll see a diff view, For plugin or texture changes, use tools like xEdit or NIFviewer.
-10. Use the **Detect FOMOD Options** button under each mod: Wabbajack doesn't expose which mods have FOMODs, Select the archive to scan, Detection may take time depending on file size, Results show a list of possible options with confidence scores.
-11. Data Location: On Windows; <code>%APPDATA%/Roaming/scrolljack</code> On Linux: <code>~/.config/scrolljack</code>
+```bash
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o scrolljack.exe .
+CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o scrolljack .
+```
+
+Pushing a `v*` tag builds all platforms and attaches them to a GitHub release (`.github/workflows/release.yml`).
+
+Options:
+
+| Flag | Default | |
+|---|---|---|
+| `-addr` | `127.0.0.1:7878` | Listen address (loopback only). Falls back to a free port if taken. |
+| `-data` | `scrolljack-data` next to the executable | Where the library is stored. See [Data location](#data-location). |
+| `-no-browser` | `false` | Don't open the browser on start. |
+
+### Layout
+
+| Path | |
+|---|---|
+| `main.go` | Flags, server start-up, browser launch |
+| `internal/wabbajack` | Reads `.wabbajack` files and builds the guide index (profiles, mods, archives) |
+| `internal/store` | SQLite library (pure Go, `modernc.org/sqlite`) |
+| `internal/fomod` | FOMOD script parser and option detection |
+| `internal/archive` | Walks zip / 7z / rar archives without extracting them |
+| `internal/patch` | Applies Wabbajack's Octodiff patches |
+| `internal/textdiff` | Line diff for patched text files |
+| `internal/web` | HTTP handlers, HTML templates, CSS and JS (embedded in the binary) |
+
+## How to use
+
+1. **Import:** drop a `.wabbajack` file on the home page. Import takes seconds even for large lists.
+2. **Browse:** open a modlist to see its details, download/install size, and links. Switch profiles if the list has several.
+3. **Profile files:** view or download `modlist.txt`, `plugins.txt`, INIs and other profile files.
+4. **Mods:** grouped by separator in Mod Organizer order. Search, hide disabled mods, expand/collapse all. Open a mod to see:
+   - its download(s): file name, size, Nexus page / manual / mod manager links, direct URLs, manual download instructions, or the game file it's copied from;
+   - its files, with the archive each file comes from. **Inline** files can be viewed or downloaded.
+5. **Patched files:** for a **patched** file, click *Apply patch* and choose the original file. Scrolljack checks it's the right source, applies the patch, verifies the result against the modlist's hash, and shows a diff for text files. Use xEdit / NifSkope for binary changes.
+6. **Detect FOMOD options:** Wabbajack doesn't record installer choices. Choose the mod's archive (zip, 7z or rar) and Scrolljack compares every installer option with the files the modlist installs. Each choice is labelled *certain*, *likely* or *guess*, and you'll see how many of the mod's files the detected choices reproduce. It also warns if the archive isn't the exact one the modlist uses.
+7. **Outside the mods folder:** files installed into the game root, `Stock Game`, tools, etc. are listed too.
+8. **Export guide:** download the selected profile as a Markdown guide with every mod and its download links.
+
+## Data location
+
+Scrolljack is portable: it keeps its library in a `scrolljack-data` folder next to the executable, so you can move the folder or carry it on a USB stick. It keeps a copy of each imported `.wabbajack` there and reads data from it as needed.
+
+If that folder can't be used (the executable is somewhere read-only like `Program Files`, or it's a temporary `go run` build), Scrolljack falls back to `%AppData%\scrolljack` on Windows, `~/.config/scrolljack` on Linux, or `~/Library/Application Support/scrolljack` on macOS. The console prints which folder is in use. Pass `-data <folder>` to choose one yourself.
+
+> Upgrading from 0.1.x: the library format changed, so re-import your modlists. You can delete the old `db.sqlite` and `modlists/` folder from the config folder listed above.
