@@ -4,13 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{with .Title}}{{.}} · {{end}}Scrolljack</title>
-<link rel="icon" href="/static/icon.png">
-<link rel="stylesheet" href="/static/app.css">
-<script src="/static/app.js" defer></script>
+<link rel="icon" href="{{asset "icon.png"}}">
+<link rel="stylesheet" href="{{asset "app.css"}}">
+<script src="{{asset "app.js"}}" defer></script>
 </head>
 <body>
 <header class="topbar">
-  <a class="brand" href="/"><img src="/static/icon.png" alt="" width="28" height="28"> Scrolljack</a>
+  <a class="brand" href="/"><img src="{{asset "icon.png"}}" alt="" width="28" height="28"> Scrolljack</a>
   <form method="post" action="/quit" data-confirm="Stop Scrolljack? You can start it again any time.">
     <button class="btn ghost small" type="submit" title="Stop the Scrolljack server">Quit</button>
   </form>

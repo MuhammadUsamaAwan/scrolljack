@@ -272,6 +272,34 @@
     if (hideDisabled.checked) apply();
   }
 
+  // Archive comparison: summary chips jump to their section; filter rows.
+  document.addEventListener("click", (e) => {
+    const chip = e.target.closest("[data-open-section]");
+    if (!chip) return;
+    e.preventDefault();
+    const sec = $(`details[data-section="${chip.dataset.openSection}"]`, chip.closest(".compare"));
+    if (!sec) return;
+    sec.open = true;
+    sec.scrollIntoView({ behavior: "smooth", block: "start" });
+    sec.classList.add("flash");
+    setTimeout(() => sec.classList.remove("flash"), 900);
+  });
+  document.addEventListener("input", (e) => {
+    const input = e.target;
+    if (!input.matches("[data-row-filter]")) return;
+    const q = input.value.trim().toLowerCase();
+    $$("details.csection[data-section]", input.closest(".compare")).forEach((sec) => {
+      let shown = 0;
+      $$("tbody tr", sec).forEach((tr) => {
+        const match = !q || tr.dataset.name.includes(q);
+        tr.hidden = !match;
+        if (match) shown++;
+      });
+      if (q && shown) sec.open = true;
+      sec.hidden = q !== "" && shown === 0;
+    });
+  });
+
   // Hide broken images (e.g. a modlist without a picture).
   $$("img[data-hide-on-error]").forEach((img) => {
     const hide = () => img.closest(".banner, .thumb")?.classList.add("noimg");

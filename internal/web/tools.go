@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"scrolljack/internal/fomod"
+	"scrolljack/internal/modcompare"
 	"scrolljack/internal/patch"
 	"scrolljack/internal/store"
 	"scrolljack/internal/textdiff"
@@ -141,9 +142,10 @@ func (s *Server) handlePatchedDownload(w http.ResponseWriter, r *http.Request) {
 	http.ServeFile(w, r, p.path)
 }
 
-type fomodPage struct {
+type comparePage struct {
 	Mod           store.Mod
-	Result        *fomod.Result
+	Fomod         *fomod.Result // nil when the archive has no installer
+	Compare       *modcompare.Result
 	UploadName    string
 	MatchedName   string // modlist archive the upload matches, if any
 	ComparedName  string // modlist archive whose installed files were compared
@@ -152,9 +154,10 @@ type fomodPage struct {
 	Error         string
 }
 
-// handleFomod scans an uploaded mod archive and infers its FOMOD choices
-// from the files the modlist installs for this mod.
-func (s *Server) handleFomod(w http.ResponseWriter, r *http.Request) {
+// handleCompare compares an uploaded mod archive with the files the modlist
+// installs for the mod: what was deleted, replaced, modified or added, and,
+// for FOMOD installers, which options were most likely chosen.
+func (s *Server) handleCompare(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	mod, err := s.modFromPath(r)
 	if err != nil {
@@ -173,7 +176,7 @@ func (s *Server) handleFomod(w http.ResponseWriter, r *http.Request) {
 	}
 	uploadHash := wabbajack.EncodeHash(h.Sum64())
 
-	page := fomodPage{Mod: mod, UploadName: name}
+	page := comparePage{Mod: mod, UploadName: name}
 	archives, err := s.store.ModArchives(ctx, mod.ID)
 	if err != nil {
 		s.fail(w, r, err)
@@ -194,7 +197,7 @@ func (s *Server) handleFomod(w http.ResponseWriter, r *http.Request) {
 	// Lists imported by older versions don't record where each file came
 	// from inside its archive; that's the strongest evidence, so fill it in.
 	if err := s.ensureSourcePaths(ctx, mod.ModlistID); err != nil {
-		log.Printf("fomod: recording source paths for %s: %v", mod.ModlistID, err)
+		log.Printf("compare: recording source paths for %s: %v", mod.ModlistID, err)
 	}
 	files, err := s.store.ModFiles(ctx, mod.ID)
 	if err != nil {
@@ -209,22 +212,37 @@ func (s *Server) handleFomod(w http.ResponseWriter, r *http.Request) {
 	cfg, ar, err := fomod.Scan(tmp, sizes)
 	if err != nil {
 		page.Error = err.Error()
-		s.tmpl.fragment(w, "fomod_result", page)
+		s.tmpl.fragment(w, "compare_result", page)
 		return
 	}
 	own := ownArchive(files, ar, matched)
 	page.ComparedName = names[own]
-	installed := make(map[string]fomod.Installed, len(files))
-	for _, f := range files {
-		in := fomod.Installed{Hash: f.Hash, Own: f.ArchiveHash != "" && (own == "" || f.ArchiveHash == own)}
-		if in.Own && f.ArchivePath != "" {
-			in.Src, _ = ar.Rel(f.ArchivePath)
+	isOwn := func(f store.ModFile) bool { return f.ArchiveHash != "" && (own == "" || f.ArchiveHash == own) }
+
+	var plan map[string]string
+	if cfg != nil {
+		installed := make(map[string]fomod.Installed, len(files))
+		for _, f := range files {
+			in := fomod.Installed{Hash: f.Hash, Own: isOwn(f)}
+			if in.Own && f.ArchivePath != "" {
+				in.Src, _ = ar.Rel(f.ArchivePath)
+			}
+			installed[fomod.NormalizeInstalled(f.Path)] = in
 		}
-		installed[fomod.NormalizeInstalled(f.Path)] = in
+		page.Fomod = fomod.Detect(cfg, ar, installed, s.fileActive(ctx, mod.ModlistID))
+		plan = page.Fomod.Plan
 	}
-	page.Result = fomod.Detect(cfg, ar, installed, s.fileActive(ctx, mod.ModlistID))
+
+	installed := make([]modcompare.Installed, 0, len(files))
+	for _, f := range files {
+		installed = append(installed, modcompare.Installed{
+			Path: f.Path, Type: f.Type, Hash: f.Hash, Size: f.Size,
+			ArchiveName: f.ArchiveName, ArchivePath: f.ArchivePath, Own: isOwn(f),
+		})
+	}
+	page.Compare = modcompare.Compare(installed, ar, plan)
 	page.Elapsed = since(start)
-	s.tmpl.fragment(w, "fomod_result", page)
+	s.tmpl.fragment(w, "compare_result", page)
 }
 
 // Masters shipped with the games; FOMODs often depend on them.

@@ -2,6 +2,8 @@ package web
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"html/template"
 	"io/fs"
@@ -9,6 +11,7 @@ import (
 	"net/http"
 	"path"
 	"strings"
+	"sync"
 	"unicode"
 
 	"scrolljack/internal/wabbajack"
@@ -34,6 +37,28 @@ var funcs = template.FuncMap{
 		return s
 	},
 	"fileTypeLabel": fileTypeLabel,
+	"asset":         assetURL,
+}
+
+var (
+	assetVersionsOnce sync.Once
+	assetVersions     map[string]string
+)
+
+// assetURL returns a static file's URL with a content fingerprint.
+func assetURL(name string) string {
+	assetVersionsOnce.Do(func() {
+		assetVersions = map[string]string{}
+		entries, _ := fs.ReadDir(assets, "static")
+		for _, e := range entries {
+			data, err := fs.ReadFile(assets, "static/"+e.Name())
+			if err == nil {
+				sum := sha256.Sum256(data)
+				assetVersions[e.Name()] = hex.EncodeToString(sum[:6])
+			}
+		}
+	})
+	return "/static/" + name + "?v=" + assetVersions[name]
 }
 
 func parseTemplates() (*templates, error) {

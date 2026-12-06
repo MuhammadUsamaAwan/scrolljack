@@ -33,6 +33,10 @@ type Result struct {
 	ArchiveFiles  int
 	ModuleDepsMet bool
 	Exhaustive    bool // false when a huge installer exhausted the search budget before settling
+
+	// Plan maps each destination the detected choices install to its
+	// script-relative source path.
+	Plan map[string]string
 }
 
 type StepResult struct {
@@ -157,6 +161,10 @@ func Detect(cfg *Config, ar *Archive, installed map[string]Installed, fileActive
 		ArchiveFiles:  len(ar.Paths),
 		ModuleDepsMet: cfg.ModuleDependencies == nil || d.eval(cfg.ModuleDependencies, o.flags),
 		Exhaustive:    d.converged,
+		Plan:          make(map[string]string, len(o.files)),
+	}
+	for dest, in := range o.files {
+		res.Plan[dest] = in.src
 	}
 	for _, in := range installed {
 		if in.Own {

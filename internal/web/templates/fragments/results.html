@@ -18,8 +18,8 @@
 </div>
 {{end}}
 
-{{define "fomod_result"}}
-<div class="fomod">
+{{define "compare_result"}}
+<div class="compare">
   {{if .MatchedName}}
   <p class="check ok">This is <span class="mono">{{.MatchedName}}</span>, the archive the modlist uses.</p>
   {{else if .ExpectedNames}}
@@ -28,10 +28,56 @@
 
   {{if .Error}}
   <p class="error">{{.Error}}</p>
-  {{else}}{{with .Result}}
+  {{else}}
+  {{with .Compare}}
+  <div class="compare-head">
+    <div class="summary">
+      {{range .Sections}}<button type="button" class="chip st-{{.Status}}" data-open-section="{{.Status}}">{{.Title}} <strong>{{len .Entries}}</strong></button>{{end}}
+    </div>
+    <p class="muted small">
+      {{if .UsedFomod}}Expected files come from the installer choices detected below.{{else if .DataFolder}}The archive's <span class="mono">{{.DataFolder}}</span> folder is what gets installed.{{else}}The whole archive gets installed.{{end}}
+      Scanned in {{$.Elapsed}}.
+    </p>
+    <input type="search" class="search" placeholder="Filter files…" data-row-filter aria-label="Filter files">
+  </div>
+  {{range .Sections}}
+  <details class="csection st-{{.Status}}" data-section="{{.Status}}" {{if or (eq .Status "deleted") (eq .Status "replaced") (eq .Status "modified") (eq .Status "added")}}open{{end}}>
+    <summary><span class="dot"></span>{{.Title}} <span class="muted small">{{len .Entries}}</span></summary>
+    <p class="muted small help">{{.Help}}</p>
+    <div class="table-wrap">
+    <table class="files">
+      <thead><tr><th>{{if eq .Status "not-installed"}}In archive{{else}}Path{{end}}</th><th class="num">Size</th><th>Details</th></tr></thead>
+      <tbody>
+      {{$st := .Status}}{{range $i, $e := .Entries}}{{if lt $i 5000}}
+        <tr data-name="{{lower $e.Path}} {{lower $e.ArchivePath}}">
+          <td class="mono path">{{if $e.Path}}{{$e.Path}}{{else}}{{$e.ArchivePath}}{{end}}</td>
+          <td class="num">{{size $e.Size}}</td>
+          <td class="small">{{$e.Detail}}{{if and $e.Path $e.ArchivePath (or (eq $st "deleted") (eq $st "replaced"))}} <span class="muted">in archive:</span> <span class="muted mono">{{$e.ArchivePath}}</span>{{end}}</td>
+        </tr>
+      {{end}}{{end}}
+      </tbody>
+    </table>
+    </div>
+    {{if gt (len .Entries) 5000}}<p class="muted small">Showing the first 5000 of {{len .Entries}}.</p>{{end}}
+  </details>
+  {{end}}
+  {{end}}
+
+  {{with .Fomod}}
+  <details class="csection fomod" open>
+    <summary>Installer choices</summary>
+    {{template "fomod_body" .}}
+  </details>
+  {{end}}
+  {{end}}
+</div>
+{{end}}
+
+{{define "fomod_body"}}
+<div class="fomod">
   <div class="fomod-head">
     <h4>{{if .ModuleName}}{{.ModuleName}}{{else}}FOMOD installer{{end}}</h4>
-    <p class="muted small">Installing with these choices reproduces <strong>{{.Explained}}</strong> of the {{.OwnFiles}} files the modlist installs from this archive{{if .Missing}} · {{.Missing}} not produced{{end}}{{if .Extra}} · {{.Extra}} extra the modlist doesn't have{{end}} · scanned in {{$.Elapsed}}</p>
+    <p class="muted small">Installing with these choices reproduces <strong>{{.Explained}}</strong> of the {{.OwnFiles}} files the modlist installs from this archive{{if .Missing}} · {{.Missing}} not produced{{end}}{{if .Extra}} · {{.Extra}} extra the modlist doesn't have{{end}}</p>
     {{if not .ModuleDepsMet}}<p class="check warn">The installer's own requirements don't seem to be met by this modlist.</p>{{end}}
     {{if not .Exhaustive}}<p class="check warn">This installer is very large, so the search stopped early. Choices marked certain are still reliable.</p>{{end}}
   </div>
@@ -58,6 +104,5 @@
   </div>
   {{end}}
   <p class="muted small legend"><strong>certain</strong>: every other choice fits the modlist's files worse. <strong>no effect</strong>: the choice doesn't change which files get installed. <strong>unsure</strong>: another choice fits just as well.</p>
-  {{end}}{{end}}
 </div>
 {{end}}
