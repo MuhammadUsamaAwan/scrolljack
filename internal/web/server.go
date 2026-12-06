@@ -141,21 +141,33 @@ func guard(addr string, next http.Handler) http.Handler {
 			http.Error(w, "forbidden host", http.StatusForbidden)
 			return
 		}
-		if r.Method != http.MethodGet && r.Method != http.MethodHead {
-			if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
-				http.Error(w, "cross-site request blocked", http.StatusForbidden)
-				return
-			}
-			if origin := r.Header.Get("Origin"); origin != "" && origin != "http://"+r.Host {
-				http.Error(w, "cross-origin request blocked", http.StatusForbidden)
-				return
-			}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && !sameOrigin(r) {
+			http.Error(w, "cross-origin request blocked", http.StatusForbidden)
+			return
 		}
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Referrer-Policy", "no-referrer")
+		// same-origin keeps the real Origin on our own form posts (with
+		// no-referrer, browsers send "Origin: null") while still sending no
+		// referrer to external links.
+		w.Header().Set("Referrer-Policy", "same-origin")
 		w.Header().Set("X-Frame-Options", "DENY")
 		next.ServeHTTP(w, r)
 	})
+}
+
+// sameOrigin reports whether a state-changing request comes from our own
+// pages. Browsers send Sec-Fetch-Site, which pages can't forge; without it
+// (older browsers, scripts like curl) fall back to the Origin header.
+func sameOrigin(r *http.Request) bool {
+	switch r.Header.Get("Sec-Fetch-Site") {
+	case "same-origin", "none":
+		return true
+	case "":
+		origin := r.Header.Get("Origin")
+		return origin == "" || origin == "http://"+r.Host
+	default: // same-site, cross-site
+		return false
+	}
 }
 
 func logRequests(next http.Handler) http.Handler {

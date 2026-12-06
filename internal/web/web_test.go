@@ -281,20 +281,32 @@ func TestEndToEnd(t *testing.T) {
 	_, body = c.get("/modlists/" + id + "/guide.md")
 	mustContain(t, "markdown", body, "# Fixture List v1.2.3", "## Core", "**Cool Mod**", "~~Old Mod~~", "[Manual download]")
 
-	// Cross-site POSTs are refused.
-	req, _ := http.NewRequest("POST", ts.URL+"/modlists/"+id+"/delete", nil)
-	req.Header.Set("Origin", "https://evil.example")
-	if status, _ := c.do(req); status != http.StatusForbidden {
-		t.Errorf("cross-origin delete: %d", status)
+	// Cross-site POSTs are refused, however the browser labels them.
+	for _, h := range []map[string]string{
+		{"Origin": "https://evil.example"},
+		{"Origin": "null"}, // sandboxed iframes on other sites
+		{"Sec-Fetch-Site": "cross-site", "Origin": "https://evil.example"},
+		{"Sec-Fetch-Site": "same-site"},
+	} {
+		req, _ := http.NewRequest("POST", ts.URL+"/modlists/"+id+"/delete", nil)
+		for k, v := range h {
+			req.Header.Set(k, v)
+		}
+		if status, _ := c.do(req); status != http.StatusForbidden {
+			t.Errorf("delete with %v: %d, want 403", h, status)
+		}
 	}
-	req, _ = http.NewRequest("GET", ts.URL+"/", nil)
+	req, _ := http.NewRequest("GET", ts.URL+"/", nil)
 	req.Host = "evil.example"
 	if status, _ := c.do(req); status != http.StatusForbidden {
 		t.Errorf("foreign host: %d", status)
 	}
 
-	// Delete removes the record and the stored file.
+	// Delete removes the record and the stored file. This is what Chrome
+	// sends for our own form: same-origin, possibly with Origin "null".
 	req, _ = http.NewRequest("POST", ts.URL+"/modlists/"+id+"/delete", nil)
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	req.Header.Set("Origin", "null")
 	if status, _ := c.do(req); status != 200 { // redirect followed to library
 		t.Errorf("delete: %d", status)
 	}
