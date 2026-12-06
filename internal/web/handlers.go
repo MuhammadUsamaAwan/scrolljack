@@ -204,6 +204,9 @@ type modlistPage struct {
 
 func (s *Server) handleModlist(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
+	if _, err := s.ensureIndexed(ctx, r.PathValue("id")); err != nil && !isNotFound(err) {
+		log.Printf("re-indexing %s: %v", r.PathValue("id"), err)
+	}
 	ml, err := s.store.Modlist(ctx, r.PathValue("id"))
 	if err != nil {
 		s.fail(w, r, err)
@@ -300,7 +303,22 @@ func (s *Server) handleMod(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	s.tmpl.fragment(w, "mod", map[string]any{"Mod": mod, "Archives": archives})
+	var own []archiveView
+	var shared []store.Archive
+	var sharedFiles int
+	var sharedBytes int64
+	for _, a := range archives {
+		if a.Home {
+			own = append(own, archiveView{Archive: a})
+		} else {
+			shared = append(shared, a)
+			sharedFiles += a.Files
+			sharedBytes += a.Bytes
+		}
+	}
+	markOlderVersions(own)
+	s.tmpl.fragment(w, "mod", map[string]any{"Mod": mod, "Archives": own, "Shared": shared,
+		"SharedFiles": sharedFiles, "SharedBytes": sharedBytes})
 }
 
 const fileListLimit = 2000
@@ -316,12 +334,25 @@ func (s *Server) handleModFiles(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
+	// Archives the mod borrows identical files from, with the mod each
+	// belongs to.
+	archives, err := s.store.ModArchives(r.Context(), mod.ID)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	borrowed := map[string]string{}
+	for _, a := range archives {
+		if !a.Home {
+			borrowed[a.Hash] = a.HomeMod
+		}
+	}
 	hidden := 0
 	if len(files) > fileListLimit && r.URL.Query().Get("all") == "" {
 		hidden = len(files) - fileListLimit
 		files = files[:fileListLimit]
 	}
-	s.tmpl.fragment(w, "files", map[string]any{"Mod": mod, "Files": files, "Hidden": hidden})
+	s.tmpl.fragment(w, "files", map[string]any{"Mod": mod, "Files": files, "Hidden": hidden, "Borrowed": borrowed})
 }
 
 func (s *Server) modFromPath(r *http.Request) (store.Mod, error) {
@@ -456,4 +487,42 @@ func countOf(n int, word string) string {
 		return fmt.Sprintf("%d %s", n, word)
 	}
 	return fmt.Sprintf("%d %ss", n, word)
+}
+
+type archiveView struct {
+	store.Archive
+	Newer string // name of a newer version of the same file this mod also uses
+}
+
+// markOlderVersions flags archives that are older versions of the same
+// Nexus file as another archive in the list. Nexus names downloads
+// "<name>-<mod id>-<version>-<timestamp>"; the same name and mod id with a
+// higher file id is a newer upload. Modlists keep old versions when another
+// mod (often a patcher's output) was built from them.
+func markOlderVersions(archives []archiveView) {
+	key := func(a store.Archive) string {
+		if a.Kind != "Nexus" || a.NexusModID == 0 {
+			return ""
+		}
+		name := strings.ToLower(a.Name)
+		if i := strings.Index(name, fmt.Sprintf("-%d-", a.NexusModID)); i > 0 {
+			name = name[:i]
+		}
+		return fmt.Sprintf("%s/%d/%s", strings.ToLower(a.NexusGame), a.NexusModID, name)
+	}
+	newest := map[string]int{}
+	for i, a := range archives {
+		k := key(a.Archive)
+		if k == "" {
+			continue
+		}
+		if j, ok := newest[k]; !ok || a.NexusFileID > archives[j].NexusFileID {
+			newest[k] = i
+		}
+	}
+	for i, a := range archives {
+		if j, ok := newest[key(a.Archive)]; ok && j != i {
+			archives[i].Newer = archives[j].Name
+		}
+	}
 }

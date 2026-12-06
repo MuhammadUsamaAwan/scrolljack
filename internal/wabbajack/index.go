@@ -40,10 +40,27 @@ type ProfileEntry struct {
 // Mod is a folder in the install: either mods\<name> (KindMod) or a top level
 // folder outside of mods/profiles such as "Stock Game" or "tools" (KindRoot).
 type Mod struct {
-	Name          string
-	Kind          string
-	Files         []ModFile
-	ArchiveHashes []string
+	Name     string
+	Kind     string
+	Files    []ModFile
+	Archives []ArchiveUse // in order of first use
+}
+
+// ArchiveUse records how much of a mod comes from one archive, counting
+// files packed into generated BSAs.
+//
+// Wabbajack sources every file by hash from any archive in the list that
+// contains those exact bytes, so a mod can draw a few files from archives
+// that really belong to other mods (shared empty plugins, textures other
+// mods re-ship). Home marks the mod you download the archive for; see
+// pickHomes.
+type ArchiveUse struct {
+	Hash         string
+	Files        int
+	Bytes        int64
+	Patched      int // files the modlist patches from it
+	PatchedBytes int64
+	Home         bool
 }
 
 const (
@@ -104,13 +121,17 @@ func BuildIndex(ml *Modlist, read DataReader) (*Index, error) {
 	}
 
 	// Files staged for BSA creation live under TEMP_BSA_FILES\<TempID>\...
-	bsaSources := map[string][]string{}
+	bsaSources := map[string][]bsaSource{}
 	for i := range ml.Directives {
 		d := &ml.Directives[i]
 		parts := splitPath(d.To)
-		if len(parts) >= 2 && strings.EqualFold(parts[0], bsaTempDir) && len(d.ArchiveHashPath) > 0 {
+		if len(parts) >= 2 && strings.EqualFold(parts[0], bsaTempDir) {
+			src := bsaSource{size: d.Size, patched: d.Type == PatchedFromArchive}
+			if len(d.ArchiveHashPath) > 0 {
+				src.hash = d.ArchiveHashPath[0]
+			}
 			key := strings.ToLower(parts[1])
-			bsaSources[key] = append(bsaSources[key], d.ArchiveHashPath[0])
+			bsaSources[key] = append(bsaSources[key], src)
 		}
 	}
 
@@ -123,7 +144,7 @@ func BuildIndex(ml *Modlist, read DataReader) (*Index, error) {
 
 	mods := map[string]*Mod{}
 	var modOrder []string
-	modArchiveSeen := map[*Mod]map[string]bool{}
+	uses := map[*Mod]map[string]int{} // archive hash -> index in m.Archives
 
 	getMod := func(name, kind string) *Mod {
 		key := kind + "\x00" + strings.ToLower(name)
@@ -132,19 +153,26 @@ func BuildIndex(ml *Modlist, read DataReader) (*Index, error) {
 			m = &Mod{Name: name, Kind: kind}
 			mods[key] = m
 			modOrder = append(modOrder, key)
-			modArchiveSeen[m] = map[string]bool{}
+			uses[m] = map[string]int{}
 		}
 		return m
 	}
-	addArchive := func(m *Mod, hash string) {
-		if hash == "" || modArchiveSeen[m][hash] {
-			return
-		}
+	addArchive := func(m *Mod, hash string, size int64, patched bool) {
 		if _, ok := archives[hash]; !ok {
 			return
 		}
-		modArchiveSeen[m][hash] = true
-		m.ArchiveHashes = append(m.ArchiveHashes, hash)
+		i, ok := uses[m][hash]
+		if !ok {
+			i = len(m.Archives)
+			uses[m][hash] = i
+			m.Archives = append(m.Archives, ArchiveUse{Hash: hash})
+		}
+		m.Archives[i].Files++
+		m.Archives[i].Bytes += size
+		if patched {
+			m.Archives[i].Patched++
+			m.Archives[i].PatchedBytes += size
+		}
 	}
 
 	for i := range ml.Directives {
@@ -186,7 +214,7 @@ func BuildIndex(ml *Modlist, read DataReader) (*Index, error) {
 				continue // Mod Organizer bookkeeping, not part of the mod
 			}
 			m := getMod(parts[1], KindMod)
-			m.Files = append(m.Files, modFile(d, strings.Join(parts[2:], `\`)))
+			m.Files = append(m.Files, modFile(d, strings.Join(parts[2:], `\`), bsaSources))
 			addFileArchives(m, d, bsaSources, addArchive)
 
 		default:
@@ -195,22 +223,15 @@ func BuildIndex(ml *Modlist, read DataReader) (*Index, error) {
 				name, rest = "", parts
 			}
 			m := getMod(name, KindRoot)
-			m.Files = append(m.Files, modFile(d, strings.Join(rest, `\`)))
+			m.Files = append(m.Files, modFile(d, strings.Join(rest, `\`), bsaSources))
 			addFileArchives(m, d, bsaSources, addArchive)
 		}
-	}
-
-	for _, key := range modOrder {
-		m := mods[key]
-		sort.Slice(m.Files, func(a, b int) bool {
-			return strings.ToLower(m.Files[a].Path) < strings.ToLower(m.Files[b].Path)
-		})
-		idx.Mods = append(idx.Mods, *m)
 	}
 
 	sort.SliceStable(profileOrder, func(a, b int) bool {
 		return strings.ToLower(profileOrder[a]) < strings.ToLower(profileOrder[b])
 	})
+	enabled := map[string]bool{}
 	for _, name := range profileOrder {
 		pb := profiles[strings.ToLower(name)]
 		p := Profile{Name: name, Files: pb.files}
@@ -222,24 +243,97 @@ func BuildIndex(ml *Modlist, read DataReader) (*Index, error) {
 			}
 			p.Entries = ParseModlistTxt(raw)
 		}
+		for _, e := range p.Entries {
+			if e.Enabled && !e.Separator {
+				enabled[strings.ToLower(e.Name)] = true
+			}
+		}
 		idx.Profiles = append(idx.Profiles, p)
+	}
+
+	// An archive the list downloads only for empty files still has to be
+	// downloaded, so give it to the one mod with the most of those files
+	// rather than to nobody (or to every mod with a stray empty file).
+	used := map[string]bool{}
+	for _, key := range modOrder {
+		for _, u := range mods[key].Archives {
+			used[u.Hash] = true
+		}
+	}
+	type emptyUse struct {
+		mod   *Mod
+		files int
+	}
+	emptyOnly := map[string]emptyUse{}
+	var emptyOrder []string
+	for _, key := range modOrder {
+		m := mods[key]
+		counts := map[string]int{}
+		for _, f := range m.Files {
+			if f.Size == 0 && f.ArchiveHash != "" && !used[f.ArchiveHash] {
+				counts[f.ArchiveHash]++
+			}
+		}
+		for h, n := range counts {
+			cur, ok := emptyOnly[h]
+			if !ok {
+				emptyOrder = append(emptyOrder, h)
+			}
+			if !ok || n > cur.files {
+				emptyOnly[h] = emptyUse{m, n}
+			}
+		}
+	}
+	for _, h := range emptyOrder {
+		e := emptyOnly[h]
+		for i := 0; i < e.files; i++ {
+			addArchive(e.mod, h, 0, false)
+		}
+	}
+
+	ordered := make([]*Mod, len(modOrder))
+	active := make(map[*Mod]bool, len(modOrder))
+	for i, key := range modOrder {
+		m := mods[key]
+		ordered[i] = m
+		active[m] = m.Kind == KindRoot || enabled[strings.ToLower(m.Name)]
+	}
+	pickHomes(ordered, archives, active)
+
+	for _, key := range modOrder {
+		m := mods[key]
+		sort.Slice(m.Files, func(a, b int) bool {
+			return strings.ToLower(m.Files[a].Path) < strings.ToLower(m.Files[b].Path)
+		})
+		idx.Mods = append(idx.Mods, *m)
 	}
 
 	return idx, nil
 }
 
-func addFileArchives(m *Mod, d *Directive, bsaSources map[string][]string, add func(*Mod, string)) {
-	if len(d.ArchiveHashPath) > 0 {
-		add(m, d.ArchiveHashPath[0])
+type bsaSource struct {
+	hash    string
+	size    int64
+	patched bool
+}
+
+// addFileArchives records the archives a file comes from. Empty files are
+// skipped: every empty file has the same hash, so Wabbajack "sources" them
+// from whatever empty file it saw first, in any unrelated archive.
+func addFileArchives(m *Mod, d *Directive, bsaSources map[string][]bsaSource, add func(*Mod, string, int64, bool)) {
+	if len(d.ArchiveHashPath) > 0 && d.Size > 0 {
+		add(m, d.ArchiveHashPath[0], d.Size, d.Type == PatchedFromArchive)
 	}
 	if d.Type == CreateBSA && d.TempID != nil {
-		for _, h := range bsaSources[strings.ToLower(*d.TempID)] {
-			add(m, h)
+		for _, src := range bsaSources[strings.ToLower(*d.TempID)] {
+			if src.hash != "" && src.size > 0 {
+				add(m, src.hash, src.size, src.patched)
+			}
 		}
 	}
 }
 
-func modFile(d *Directive, rel string) ModFile {
+func modFile(d *Directive, rel string, bsaSources map[string][]bsaSource) ModFile {
 	f := ModFile{
 		Path:     rel,
 		Type:     d.Type,
@@ -249,6 +343,13 @@ func modFile(d *Directive, rel string) ModFile {
 		PatchID:  deref(d.PatchID),
 		FromHash: deref(d.FromHash),
 		BSAFiles: len(d.FileStates),
+	}
+	// Wabbajack doesn't record the size of BSAs it builds; use the size of
+	// their contents instead (before compression).
+	if d.Type == CreateBSA && f.Size == 0 && d.TempID != nil {
+		for _, src := range bsaSources[strings.ToLower(*d.TempID)] {
+			f.Size += src.size
+		}
 	}
 	if len(d.ArchiveHashPath) > 0 {
 		f.ArchiveHash = d.ArchiveHashPath[0]
@@ -414,4 +515,120 @@ func firstNonEmpty(v ...string) string {
 		}
 	}
 	return ""
+}
+
+// pickHomes decides, for every archive, which mod it's downloaded for.
+//
+// Bytes alone mislead: patcher outputs (ParallaxGen, Pandora, ...) rebuild
+// files from many archives and their patched copies can outweigh the real
+// mod, and mods can borrow large identical files from another mod's
+// archive. So a mod whose name matches the archive's file name wins, then
+// one matching its Nexus title; between equally named mods one enabled in a
+// profile wins (variants like "16x9" / "32x9" share one archive); only then
+// size, with patched files counting half.
+//
+// Between equally named mods, one that installs the archive's files as they
+// are beats one that mostly patches them (a rebuild such as a ParallaxGen
+// output, or files an author merged and edited), as long as it uses a fair
+// share of the archive. Game files are exempt: they belong to the game
+// folder however much of them a mod rebuilds.
+func pickHomes(mods []*Mod, archives map[string]*ArchiveInfo, active map[*Mod]bool) {
+	type best struct {
+		mod      *Mod
+		tier     int
+		original bool
+		active   bool
+		score    int64
+		files    int
+	}
+	better := func(c, b best) bool {
+		if c.tier != b.tier {
+			return c.tier > b.tier
+		}
+		if c.original != b.original {
+			return c.original
+		}
+		if c.active != b.active {
+			return c.active
+		}
+		if c.score != b.score {
+			return c.score > b.score
+		}
+		return c.files > b.files
+	}
+	maxFiles := map[string]int{}
+	for _, m := range mods {
+		for _, u := range m.Archives {
+			maxFiles[u.Hash] = max(maxFiles[u.Hash], u.Files)
+		}
+	}
+	homes := map[string]best{}
+	for _, m := range mods {
+		for _, u := range m.Archives {
+			a := archives[u.Hash]
+			original := u.Patched*2 <= u.Files && u.Files*5 >= maxFiles[u.Hash] && (a == nil || a.Kind != "GameFileSource")
+			c := best{mod: m, tier: nameTier(m.Name, a), original: original, active: active[m], score: u.Bytes - u.PatchedBytes/2, files: u.Files}
+			b, ok := homes[u.Hash]
+			if !ok || better(c, b) {
+				homes[u.Hash] = c
+			}
+		}
+	}
+	for _, m := range mods {
+		for i := range m.Archives {
+			m.Archives[i].Home = homes[m.Archives[i].Hash].mod == m
+		}
+	}
+}
+
+// nameTier rates how well a mod folder name matches an archive: 3 for
+// exactly its file name (without the Nexus "-<mod id>-<version>-<time>"
+// suffix), 2 for a partial match of it, 1 for a match of its Nexus title,
+// 0 otherwise. Exact beats partial when one archive is installed into
+// several folders ("Assorted Mesh Fixes" vs "... - Parallax").
+func nameTier(mod string, a *ArchiveInfo) int {
+	m := alnum(mod)
+	if len(m) < 4 || a == nil {
+		return 0
+	}
+	// A partial match must cover at least half of the longer name, so that
+	// generic folders ("tools", "plugins") don't match "Crash Log Tools".
+	match := func(n string) bool {
+		if len(n) < 4 {
+			return false
+		}
+		short, long := m, n
+		if len(short) > len(long) {
+			short, long = long, short
+		}
+		return strings.Contains(long, short) && 2*len(short) >= len(long)
+	}
+	file := strings.ToLower(a.Name)
+	if i := strings.LastIndex(file, "."); i > 0 {
+		file = file[:i]
+	}
+	if a.NexusModID > 0 {
+		if i := strings.Index(file, fmt.Sprintf("-%d-", a.NexusModID)); i > 0 {
+			file = file[:i]
+		}
+	}
+	switch {
+	case m == alnum(file):
+		return 3
+	case match(alnum(file)):
+		return 2
+	case match(alnum(a.Title)):
+		return 1
+	}
+	return 0
+}
+
+func alnum(s string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(s) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }

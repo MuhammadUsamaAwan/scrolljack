@@ -194,10 +194,13 @@ func (s *Server) handleCompare(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Lists imported by older versions don't record where each file came
-	// from inside its archive; that's the strongest evidence, so fill it in.
-	if err := s.ensureSourcePaths(ctx, mod.ModlistID); err != nil {
-		log.Printf("compare: recording source paths for %s: %v", mod.ModlistID, err)
+	// Lists imported by older versions lack data the comparison relies on
+	// (such as where each file came from inside its archive).
+	if reindexed, err := s.ensureIndexed(ctx, mod.ModlistID); err != nil {
+		log.Printf("compare: re-indexing %s: %v", mod.ModlistID, err)
+	} else if reindexed {
+		s.fail(w, r, errors.New("Scrolljack just updated this modlist's data. Reload the page and try again."))
+		return
 	}
 	files, err := s.store.ModFiles(ctx, mod.ID)
 	if err != nil {
@@ -304,28 +307,34 @@ func ownArchive(files []store.ModFile, ar *fomod.Archive, matched string) string
 	return best
 }
 
-// ensureSourcePaths backfills in-archive source paths for a modlist imported
-// before they were recorded, by re-reading its .wabbajack file once.
-func (s *Server) ensureSourcePaths(ctx context.Context, modlistID string) error {
-	if ok, err := s.store.HasSourcePaths(ctx, modlistID); err != nil || ok {
-		return err
+// ensureIndexed re-indexes a modlist imported by an older Scrolljack from
+// its stored .wabbajack file, so it gets everything the current import
+// derives. It reports whether it did, since mod and file ids change.
+func (s *Server) ensureIndexed(ctx context.Context, modlistID string) (bool, error) {
+	if v, err := s.store.IndexVersion(ctx, modlistID); err != nil || v >= store.IndexVersion {
+		return false, err
 	}
 	s.importMu.Lock()
 	defer s.importMu.Unlock()
-	if ok, err := s.store.HasSourcePaths(ctx, modlistID); err != nil || ok {
-		return err
+	if v, err := s.store.IndexVersion(ctx, modlistID); err != nil || v >= store.IndexVersion {
+		return false, err
 	}
+	start := time.Now()
 	f, err := s.wabbajackFile(modlistID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	ml, err := f.Modlist()
 	if err != nil {
-		return err
+		return false, err
 	}
 	idx, err := wabbajack.BuildIndex(ml, func(id string) ([]byte, error) { return f.ReadEntry(id, 64<<20) })
 	if err != nil {
-		return err
+		return false, err
 	}
-	return s.store.BackfillSourcePaths(ctx, modlistID, idx)
+	if err := s.store.Reindex(ctx, modlistID, idx); err != nil {
+		return false, err
+	}
+	log.Printf("re-indexed %s (%s) in %s", ml.Name, modlistID, since(start))
+	return true, nil
 }

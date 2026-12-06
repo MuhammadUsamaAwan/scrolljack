@@ -6,8 +6,10 @@
     <li class="archive">
       <div class="archive-head">
         <span class="tag kind">{{kindLabel .Kind}}</span>
+        {{if .Newer}}<span class="tag warn-tag" title="This modlist also uses {{.Newer}}">older version</span>{{end}}
         <span class="mono">{{.Name}}</span>
         <span class="muted small">{{size .Size}}</span>
+        {{if and .Files (gt .Files 0)}}<span class="muted small">· {{plural .Files "file"}} used{{if .Patched}}, {{.Patched}} patched{{end}}</span>{{end}}
       </div>
       {{if or .Title .Author .Version}}
       <div class="muted small">{{.Title}}{{if .Version}} · v{{.Version}}{{end}}{{if .Author}} · by {{.Author}}{{end}}</div>
@@ -15,14 +17,30 @@
       {{if eq .Kind "GameFileSource"}}
       <div class="muted small">Copied from your game installation{{if .GameFile}}: <span class="mono">{{.GameFile}}</span>{{end}}</div>
       {{end}}
-      {{with links .}}<div class="links">{{range .}}<a class="chip" href="{{.URL}}" target="_blank" rel="noopener noreferrer">{{.Label}} ↗</a>{{end}}</div>{{end}}
+      {{if .Newer}}<p class="muted small">The modlist uses this older upload as well as <span class="mono">{{.Newer}}</span>{{if .OtherUses}}, because other mods were built from it{{end}}. Download both.</p>{{end}}
+      {{with .OtherUses}}<p class="muted small also-used">Also used by: {{range $i, $u := .}}{{if lt $i 5}}{{if $i}}, {{end}}<strong>{{$u.Mod}}</strong> ({{plural $u.Files "file"}}{{if $u.Patched}}, {{$u.Patched}} patched{{end}}){{end}}{{end}}{{if gt (len .) 5}} and {{len (slice . 5)}} more{{end}}</p>{{end}}
+      {{with links .Archive}}<div class="links">{{range .}}<a class="chip" href="{{.URL}}" target="_blank" rel="noopener noreferrer">{{.Label}} ↗</a>{{end}}</div>{{end}}
       {{if .Prompt}}<p class="prompt">{{.Prompt}}</p>{{end}}
       {{if .Description}}<p class="muted small clamp">{{.Description}}</p>{{end}}
     </li>
     {{end}}
   </ul>
+  {{else if .Shared}}
+  <p class="muted small">Nothing to download for this {{if eq .Mod.Kind "root"}}folder{{else}}mod{{end}} itself: all of its archive files are identical copies from archives other mods use.</p>
   {{else}}
   <p class="muted small">Nothing to download: every file of this {{if eq .Mod.Kind "root"}}folder{{else}}mod{{end}} is stored in, or generated from, the .wabbajack file.</p>
+  {{end}}
+
+  {{if .Shared}}
+  <details class="sub shared">
+    <summary>Identical files from other mods' archives <span class="muted small">{{plural .SharedFiles "file"}} · {{size .SharedBytes}} · {{plural (len .Shared) "archive"}}</span></summary>
+    <p class="muted small">Wabbajack copies each file from any archive in the list that contains exactly the same bytes, so some of this mod's files come from archives you download for other mods. Nothing extra to download.</p>
+    <ul class="shared-list">
+      {{range .Shared}}
+      <li><span class="mono">{{.Name}}</span> <span class="muted small">· {{plural .Files "file"}}, {{size .Bytes}}{{with .HomeMod}} · downloaded for <strong>{{.}}</strong>{{end}}</span></li>
+      {{end}}
+    </ul>
+  </details>
   {{end}}
 
   <details class="sub" data-src="/mods/{{.Mod.ID}}/files">

@@ -13,38 +13,43 @@ import (
 func testIndex() (*wabbajack.Modlist, *wabbajack.Index) {
 	ml := &wabbajack.Modlist{Name: "L"}
 	idx := &wabbajack.Index{
-		Archives: []wabbajack.ArchiveInfo{{Hash: "A", Name: "a.7z", Kind: "Http"}},
-		Mods: []wabbajack.Mod{{Name: "Mod", Kind: wabbajack.KindMod, ArchiveHashes: []string{"A"}, Files: []wabbajack.ModFile{
-			{Path: `textures\x.dds`, Type: wabbajack.FromArchive, Hash: "h", ArchiveHash: "A", ArchivePath: `Option B\textures\x.dds`},
-		}}},
+		Archives: []wabbajack.ArchiveInfo{{Hash: "A", Name: "a.7z", Kind: "Http"}, {Hash: "B", Name: "b.7z", Kind: "Http"}},
+		Mods: []wabbajack.Mod{
+			{Name: "Mod", Kind: wabbajack.KindMod, Archives: []wabbajack.ArchiveUse{
+				{Hash: "A", Files: 1, Bytes: 1000, Home: true},
+				{Hash: "B", Files: 1, Bytes: 49},
+			}, Files: []wabbajack.ModFile{
+				{Path: `textures\x.dds`, Type: wabbajack.FromArchive, Hash: "h", Size: 1000, ArchiveHash: "A", ArchivePath: `Option B\textures\x.dds`},
+				{Path: `Mod.esp`, Type: wabbajack.FromArchive, Hash: "e", Size: 49, ArchiveHash: "B", ArchivePath: `Other.esp`},
+			}},
+			{Name: "Other", Kind: wabbajack.KindMod, Archives: []wabbajack.ArchiveUse{{Hash: "B", Files: 10, Bytes: 5000, Home: true}}},
+		},
 	}
 	return ml, idx
 }
 
-// A database created by schema version 1 gains the new columns, and lists
-// imported back then get their source paths filled in on demand.
-func TestUpgradeAndBackfill(t *testing.T) {
+// A database from schema version 2 gains the new columns, and its lists are
+// re-indexed in place.
+func TestUpgradeAndReindex(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "library.db")
 
-	v1 := strings.NewReplacer(
-		"\thas_source_paths  INTEGER NOT NULL DEFAULT 0,\n", "",
-		"\tarchive_path TEXT NOT NULL DEFAULT '',\n", "",
+	v2 := strings.NewReplacer(
+		"\tindex_version     INTEGER NOT NULL DEFAULT 0,\n", "\thas_source_paths  INTEGER NOT NULL DEFAULT 0,\n",
+		"\tfiles      INTEGER NOT NULL DEFAULT 0,\n", "",
+		"\tbytes      INTEGER NOT NULL DEFAULT 0,\n", "",
+		"\thome       INTEGER NOT NULL DEFAULT 1,\n", "",
 	).Replace(schema)
-	if v1 == schema {
-		t.Fatal("failed to derive the v1 schema")
+	if strings.Contains(v2, "index_version") || strings.Contains(v2, "home       INTEGER") {
+		t.Fatal("failed to derive the v2 schema")
 	}
 	db, err := sql.Open("sqlite", "file:"+path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(v1 + `PRAGMA user_version = 1;`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`INSERT INTO modlists (id, name) VALUES ('old', 'Old');
-		INSERT INTO mods (id, modlist_id, name, kind, file_count, total_size) VALUES (1, 'old', 'Mod', 'mod', 1, 1);
-		INSERT INTO mod_files (mod_id, path, type, hash, size, data_id, patch_id, from_hash, archive_hash, bsa_files)
-			VALUES (1, 'textures\x.dds', 'FromArchive', 'h', 1, '', '', '', 'A', 0);`); err != nil {
+	if _, err := db.Exec(v2 + `PRAGMA user_version = 2;
+		INSERT INTO modlists (id, name, has_source_paths) VALUES ('old', 'Old', 1);
+		INSERT INTO mods (id, modlist_id, name, kind, file_count, total_size) VALUES (1, 'old', 'Mod', 'mod', 1, 1);`); err != nil {
 		t.Fatal(err)
 	}
 	db.Close()
@@ -55,26 +60,57 @@ func TestUpgradeAndBackfill(t *testing.T) {
 	}
 	defer s.Close()
 
-	if ok, err := s.HasSourcePaths(ctx, "old"); err != nil || ok {
-		t.Fatalf("old list: has paths %v, err %v", ok, err)
+	if v, err := s.IndexVersion(ctx, "old"); err != nil || v >= IndexVersion {
+		t.Fatalf("old list: index version %d, err %v", v, err)
 	}
 	_, idx := testIndex()
-	if err := s.BackfillSourcePaths(ctx, "old", idx); err != nil {
+	if err := s.Reindex(ctx, "old", idx); err != nil {
 		t.Fatal(err)
 	}
-	files, err := s.ModFiles(ctx, 1)
-	if err != nil || len(files) != 1 || files[0].ArchivePath != `Option B\textures\x.dds` {
-		t.Fatalf("files %+v, err %v", files, err)
+	if v, _ := s.IndexVersion(ctx, "old"); v != IndexVersion {
+		t.Errorf("index version after reindex = %d", v)
 	}
-	if ok, _ := s.HasSourcePaths(ctx, "old"); !ok {
-		t.Error("backfilled list should be marked")
+	ml, err := s.Modlist(ctx, "old")
+	if err != nil || ml.Name != "Old" || ml.ArchiveCount != 2 {
+		t.Errorf("modlist row %+v, err %v (kept, sizes refreshed)", ml, err)
 	}
 
-	ml, idx := testIndex()
-	if err := s.Import(ctx, "new", "src", ml, idx); err != nil {
+	var modID int64
+	s.db.QueryRow(`SELECT id FROM mods WHERE modlist_id = 'old' AND name = 'Mod'`).Scan(&modID)
+	mod, err := s.Mod(ctx, modID)
+	if err != nil || mod.ArchiveCount != 1 || mod.SharedCount != 1 {
+		t.Fatalf("mod %+v, err %v", mod, err)
+	}
+	archives, err := s.ModArchives(ctx, modID)
+	if err != nil || len(archives) != 2 {
+		t.Fatalf("archives %+v, err %v", archives, err)
+	}
+	if a := archives[0]; a.Name != "a.7z" || !a.Home || a.Files != 1 || a.Bytes != 1000 {
+		t.Errorf("own archive = %+v", a)
+	}
+	if b := archives[1]; b.Name != "b.7z" || b.Home || b.HomeMod != "Other" || b.Bytes != 49 {
+		t.Errorf("borrowed archive = %+v", b)
+	}
+	files, err := s.ModFiles(ctx, modID)
+	if err != nil || len(files) != 2 {
+		t.Fatalf("files %+v, err %v", files, err)
+	}
+
+	// Re-indexing again replaces rather than duplicates.
+	if err := s.Reindex(ctx, "old", idx); err != nil {
 		t.Fatal(err)
 	}
-	if ok, _ := s.HasSourcePaths(ctx, "new"); !ok {
-		t.Error("new imports record source paths")
+	var mods int
+	s.db.QueryRow(`SELECT COUNT(*) FROM mods WHERE modlist_id = 'old'`).Scan(&mods)
+	if mods != 2 {
+		t.Errorf("mods after second reindex = %d", mods)
+	}
+
+	ml2, idx2 := testIndex()
+	if err := s.Import(ctx, "new", "src", ml2, idx2); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := s.IndexVersion(ctx, "new"); v != IndexVersion {
+		t.Errorf("new import index version = %d", v)
 	}
 }

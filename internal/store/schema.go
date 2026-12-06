@@ -1,6 +1,10 @@
 package store
 
-const schemaVersion = 2
+const schemaVersion = 3
+
+// IndexVersion is bumped whenever the import derives new data from the
+// .wabbajack file; older modlists are re-indexed from their stored file.
+const IndexVersion = 10
 
 const schema = `
 CREATE TABLE IF NOT EXISTS modlists (
@@ -19,7 +23,7 @@ CREATE TABLE IF NOT EXISTS modlists (
 	download_size     INTEGER NOT NULL DEFAULT 0,
 	install_size      INTEGER NOT NULL DEFAULT 0,
 	archive_count     INTEGER NOT NULL DEFAULT 0,
-	has_source_paths  INTEGER NOT NULL DEFAULT 0,
+	index_version     INTEGER NOT NULL DEFAULT 0,
 	created_at        TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
 );
 
@@ -85,6 +89,10 @@ CREATE TABLE IF NOT EXISTS mod_archives (
 	mod_id     INTEGER NOT NULL REFERENCES mods(id) ON DELETE CASCADE,
 	archive_id INTEGER NOT NULL REFERENCES archives(id) ON DELETE CASCADE,
 	position   INTEGER NOT NULL,
+	files      INTEGER NOT NULL DEFAULT 0,
+	bytes      INTEGER NOT NULL DEFAULT 0,
+	patched    INTEGER NOT NULL DEFAULT 0,
+	home       INTEGER NOT NULL DEFAULT 1,
 	PRIMARY KEY (mod_id, archive_id)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS idx_mod_archives_archive ON mod_archives(archive_id);
@@ -109,6 +117,10 @@ CREATE INDEX IF NOT EXISTS idx_mod_files_mod ON mod_files(mod_id);
 // Columns added after schema version 1. CREATE TABLE IF NOT EXISTS leaves
 // existing tables alone, so they are added explicitly when missing.
 var addedColumns = []struct{ table, column, def string }{
-	{"modlists", "has_source_paths", "INTEGER NOT NULL DEFAULT 0"},
+	{"modlists", "index_version", "INTEGER NOT NULL DEFAULT 0"},
+	{"mod_archives", "files", "INTEGER NOT NULL DEFAULT 0"},
+	{"mod_archives", "bytes", "INTEGER NOT NULL DEFAULT 0"},
+	{"mod_archives", "home", "INTEGER NOT NULL DEFAULT 1"},
+	{"mod_archives", "patched", "INTEGER NOT NULL DEFAULT 0"},
 	{"mod_files", "archive_path", "TEXT NOT NULL DEFAULT ''"},
 }

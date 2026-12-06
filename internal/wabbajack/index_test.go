@@ -26,11 +26,18 @@ func TestBuildIndex(t *testing.T) {
 			{Type: InlineFile, To: `Profiles\Performance\modlist.txt`, SourceDataID: ptr("ml-perf")},
 			{Type: FromArchive, To: `mods\Main Mod\Main.esp`, Hash: "h1", Size: 10, ArchiveHashPath: []string{"A1", "Main.esp"}},
 			{Type: InlineFile, To: `mods\Main Mod\meta.ini`, SourceDataID: ptr("meta")},
-			{Type: PatchedFromArchive, To: `MODS\main mod\Main.ini`, Hash: "h2", FromHash: ptr("h0"), PatchID: ptr("p1"), ArchiveHashPath: []string{"A1", "Main.ini"}},
+			{Type: PatchedFromArchive, To: `MODS\main mod\Main.ini`, Hash: "h2", Size: 7, FromHash: ptr("h0"), PatchID: ptr("p1"), ArchiveHashPath: []string{"A1", "Main.ini"}},
 			{Type: CreateBSA, To: `mods\Packed\Packed.bsa`, TempID: ptr("T1"), FileStates: []FileState{{Path: "a.dds"}, {Path: "b.dds"}}},
-			{Type: FromArchive, To: `TEMP_BSA_FILES\T1\a.dds`, ArchiveHashPath: []string{"A2", "a.dds"}},
+			{Type: FromArchive, To: `TEMP_BSA_FILES\T1\a.dds`, Size: 4, ArchiveHashPath: []string{"A2", "a.dds"}},
 			{Type: FromArchive, To: `Stock Game\SKSE\skse.dll`, ArchiveHashPath: []string{"A3", "skse.dll"}},
 			{Type: InlineFile, To: `ModOrganizer.ini`, SourceDataID: ptr("mo")},
+			// Empty marker file "sourced" from an unrelated archive's empty file.
+			{Type: FromArchive, To: `mods\Main Mod\meshes\x.nif.caobad`, Size: 0, ArchiveHashPath: []string{"A2", "empty.txt"}},
+			// An archive downloaded only for an empty file still belongs to someone.
+			{Type: FromArchive, To: `mods\Main Mod\empty.txt`, Size: 0, ArchiveHashPath: []string{"A4", "empty.txt"}},
+			{Type: FromArchive, To: `mods\Main Mod\empty2.txt`, Size: 0, ArchiveHashPath: []string{"A4", "empty.txt"}},
+			// A stray empty file elsewhere doesn't make A4 that mod's archive too.
+			{Type: FromArchive, To: `mods\Packed\stray.txt`, Size: 0, ArchiveHashPath: []string{"A4", "empty.txt"}},
 		},
 	}
 	files := map[string]string{
@@ -71,11 +78,14 @@ func TestBuildIndex(t *testing.T) {
 		mods[m.Kind+":"+m.Name] = m
 	}
 	main := mods["mod:Main Mod"]
-	if len(main.Files) != 2 {
+	if len(main.Files) != 5 {
 		t.Errorf("Main Mod files = %+v (meta.ini must be skipped, case-insensitive merge)", main.Files)
 	}
-	if fmt.Sprint(main.ArchiveHashes) != "[A1]" {
-		t.Errorf("Main Mod archives = %v", main.ArchiveHashes)
+	// The empty .caobad marker doesn't make A2 one of Main Mod's archives
+	// (A2 has real users), but A4 is used for nothing else.
+	if len(main.Archives) != 2 || main.Archives[0].Hash != "A1" || main.Archives[0].Files != 2 || !main.Archives[0].Home ||
+		main.Archives[1].Hash != "A4" || !main.Archives[1].Home {
+		t.Errorf("Main Mod archives = %+v", main.Archives)
 	}
 	for _, f := range main.Files {
 		if f.Path == "Main.ini" && (f.PatchID != "p1" || f.FromHash != "h0") {
@@ -83,7 +93,7 @@ func TestBuildIndex(t *testing.T) {
 		}
 	}
 	packed := mods["mod:Packed"]
-	if fmt.Sprint(packed.ArchiveHashes) != "[A2]" || packed.Files[0].BSAFiles != 2 {
+	if len(packed.Archives) != 1 || packed.Archives[0].Hash != "A2" || len(packed.Files) != 2 || packed.Files[0].BSAFiles != 2 || packed.Files[0].Size != 4 {
 		t.Errorf("BSA mod = %+v", packed)
 	}
 	if _, ok := mods["root:Stock Game"]; !ok {
@@ -134,5 +144,80 @@ func TestEncodeHash(t *testing.T) {
 	got, err := HashReader(strings.NewReader(""))
 	if err != nil || got != "menYUTfbRu8=" {
 		t.Errorf("HashReader(\"\") = %q, %v", got, err)
+	}
+}
+
+func TestPickHomes(t *testing.T) {
+	nexus := func(hash, file, title string, mod int64) *ArchiveInfo {
+		return &ArchiveInfo{Hash: hash, Name: file, Title: title, Kind: "Nexus", NexusModID: mod}
+	}
+	archives := map[string]*ArchiveInfo{
+		"FYX":    nexus("FYX", "FYX - 3D Solitude SighPost - DockRopes-68048-1-0-5-1679847566.7z", "FYX", 68048),
+		"HPP":    nexus("HPP", "High Poly Project-12029-v5-3-1634909383.zip", "High Poly Project", 12029),
+		"SQUEAK": nexus("SQUEAK", "Hotfix squeak sounds-81764-1-0-1678829887.7z", "Rally's Display Cases", 81764),
+		"ONLY":   nexus("ONLY", "Nordic Stonewalls-57686-3-10-1730737968.zip", "Nordic Stonewalls", 57686),
+		"AMF":    nexus("AMF", "Assorted Mesh Fixes-32117-0-126-1736822797.7z", "Assorted mesh fixes", 32117),
+		"CLT":    nexus("CLT", "Crash Log Tools-66743-1-0-1-1650374513.7z", "Crash Log Tools", 66743),
+		"BERM":   nexus("BERM", "Blended ERM-121336-1-0-2-1744201101.7z", "Blended ERM", 121336),
+		"ANIM":   nexus("ANIM", "Abyssal Blade MCO 3-84009-3-0-1684938875.rar", "Abyssal Blade MCO", 84009),
+		"DIARY":  nexus("DIARY", "Dear Diary Dark Mode (texts - white color)-60837-1-1-1-1667500000.7z", "Dear Diary Dark Mode", 60837),
+	}
+	use := func(hash string, files int, bytes int64, patched int, patchedBytes int64) ArchiveUse {
+		return ArchiveUse{Hash: hash, Files: files, Bytes: bytes, Patched: patched, PatchedBytes: patchedBytes}
+	}
+	mods := []*Mod{
+		{Name: "FYX - 3D Solitude SighPost", Archives: []ArchiveUse{use("FYX", 4, 421622, 0, 0)}},
+		{Name: "High Poly Project", Archives: []ArchiveUse{use("HPP", 30, 51254410, 2, 11185160)}},
+		{Name: "Static Mesh Improvement Mod", Archives: []ArchiveUse{use("HPP", 16, 46926272, 0, 0)}},
+		{Name: "Hotfix squeak sounds", Archives: []ArchiveUse{use("SQUEAK", 1, 388, 1, 388)}},
+		{Name: "Rally's Display Cases", Archives: []ArchiveUse{use("SQUEAK", 1, 380, 0, 0)}},
+		// Patcher output: slightly larger patched copies, plus the only user
+		// of an archive kept just as a patch base.
+		// One archive installed into two folders.
+		{Name: "Assorted Mesh Fixes - Parallax", Archives: []ArchiveUse{use("AMF", 372, 84000000, 0, 0)}},
+		{Name: "Assorted Mesh Fixes", Archives: []ArchiveUse{use("AMF", 372, 84000000, 0, 0)}},
+		// Generic folder names must not match by accident.
+		{Name: "tools", Archives: []ArchiveUse{use("CLT", 3, 900000, 3, 900000)}},
+		{Name: "plugins", Archives: []ArchiveUse{use("CLT", 29, 800000, 13, 100000)}},
+		// A patcher output rebuilding most of an archive loses to a real mod
+		// that uses a fair share of it unchanged...
+		{Name: "NS - PGPatcher Output - ENB", Archives: []ArchiveUse{use("BERM", 279, 90000000, 239, 80000000)}},
+		{Name: "ERM - Enhanced Rocks and Mountains - Complex Material", Archives: []ArchiveUse{use("BERM", 67, 30000000, 0, 0)}},
+		// ...but not to a mod borrowing one stray identical file.
+		{Name: "Apostasy - NPC Animations", Archives: []ArchiveUse{use("ANIM", 50, 9000000, 30, 6000000)}},
+		{Name: "Apostasy - Armor Merge", Archives: []ArchiveUse{use("ANIM", 1, 5000, 0, 0)}},
+		// Display variants of one archive: the enabled one wins.
+		{Name: "Dear Diary Dark Mode 32x9", Archives: []ArchiveUse{use("DIARY", 357, 23000000, 0, 0)}},
+		{Name: "Dear Diary Dark Mode 16x9", Archives: []ArchiveUse{use("DIARY", 357, 23000000, 0, 0)}},
+		{Name: "PGPatcher_Output", Archives: []ArchiveUse{use("FYX", 4, 422267, 4, 422267), use("ONLY", 2, 4230540, 2, 4230540)}},
+	}
+	active := map[*Mod]bool{}
+	for _, m := range mods {
+		active[m] = m.Name != "Dear Diary Dark Mode 32x9"
+	}
+	pickHomes(mods, archives, active)
+	home := map[string]string{}
+	for _, m := range mods {
+		for _, u := range m.Archives {
+			if u.Home {
+				home[u.Hash] = m.Name
+			}
+		}
+	}
+	want := map[string]string{
+		"FYX":    "FYX - 3D Solitude SighPost",
+		"HPP":    "High Poly Project",
+		"SQUEAK": "Hotfix squeak sounds",
+		"ONLY":   "PGPatcher_Output",
+		"AMF":    "Assorted Mesh Fixes",
+		"CLT":    "plugins",
+		"BERM":   "ERM - Enhanced Rocks and Mountains - Complex Material",
+		"ANIM":   "Apostasy - NPC Animations",
+		"DIARY":  "Dear Diary Dark Mode 16x9",
+	}
+	for h, w := range want {
+		if home[h] != w {
+			t.Errorf("home of %s = %q, want %q", h, home[h], w)
+		}
 	}
 }

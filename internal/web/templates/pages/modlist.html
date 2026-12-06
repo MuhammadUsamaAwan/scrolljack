@@ -72,7 +72,7 @@
         <summary>
           <span class="order">{{.ModOrder}}</span>
           <span class="mod-name">{{.Name}}</span>
-          <span class="meta muted small">{{if not .Enabled}}disabled · {{end}}{{plural .ArchiveCount "archive"}} · {{size .TotalSize}}</span>
+          <span class="meta muted small">{{if not .Enabled}}disabled · {{end}}{{if and (eq .ArchiveCount 0) .SharedCount}}<span title="Every archive file of this mod comes from archives downloaded for other mods">no own archive · files from {{plural .SharedCount "other archive"}}</span>{{else}}{{plural .ArchiveCount "archive"}}{{if .SharedCount}} <span title="Identical files taken from other mods' archives">+{{.SharedCount}} shared</span>{{end}}{{end}} · {{size .TotalSize}}</span>
         </summary>
         <div class="slot"><p class="muted small loading">Loading…</p></div>
       </details>

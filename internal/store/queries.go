@@ -129,7 +129,8 @@ type Entry struct {
 	ModOrder     int
 	FileCount    int
 	TotalSize    int64
-	ArchiveCount int
+	ArchiveCount int // archives downloaded for this mod
+	SharedCount  int // other mods' archives it borrows identical files from
 }
 
 // Group is a separator with the mods below it.
@@ -142,7 +143,8 @@ type Group struct {
 func (s *Store) ProfileGroups(ctx context.Context, profileID int64) ([]Group, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT e.position, e.name, IFNULL(e.mod_id, 0), e.separator, e.enabled, e.unmanaged, e.mod_order,
 			IFNULL(m.file_count, 0), IFNULL(m.total_size, 0),
-			(SELECT COUNT(*) FROM mod_archives a WHERE a.mod_id = e.mod_id)
+			(SELECT COUNT(*) FROM mod_archives a WHERE a.mod_id = e.mod_id AND a.home),
+			(SELECT COUNT(*) FROM mod_archives a WHERE a.mod_id = e.mod_id AND NOT a.home)
 		FROM profile_entries e LEFT JOIN mods m ON m.id = e.mod_id
 		WHERE e.profile_id = ? ORDER BY e.position`, profileID)
 	if err != nil {
@@ -154,7 +156,7 @@ func (s *Store) ProfileGroups(ctx context.Context, profileID int64) ([]Group, er
 	for rows.Next() {
 		var e Entry
 		if err := rows.Scan(&e.Position, &e.Name, &e.ModID, &e.Separator, &e.Enabled, &e.Unmanaged, &e.ModOrder,
-			&e.FileCount, &e.TotalSize, &e.ArchiveCount); err != nil {
+			&e.FileCount, &e.TotalSize, &e.ArchiveCount, &e.SharedCount); err != nil {
 			return nil, err
 		}
 		if e.Separator {
@@ -181,20 +183,23 @@ type Mod struct {
 	FileCount    int
 	TotalSize    int64
 	ArchiveCount int
+	SharedCount  int
 }
+
+const modCols = `id, modlist_id, name, kind, file_count, total_size,
+	(SELECT COUNT(*) FROM mod_archives a WHERE a.mod_id = mods.id AND a.home),
+	(SELECT COUNT(*) FROM mod_archives a WHERE a.mod_id = mods.id AND NOT a.home)`
 
 func (s *Store) Mod(ctx context.Context, id int64) (Mod, error) {
 	var m Mod
-	err := s.db.QueryRowContext(ctx, `SELECT id, modlist_id, name, kind, file_count, total_size,
-		(SELECT COUNT(*) FROM mod_archives a WHERE a.mod_id = mods.id) FROM mods WHERE id = ?`, id).
-		Scan(&m.ID, &m.ModlistID, &m.Name, &m.Kind, &m.FileCount, &m.TotalSize, &m.ArchiveCount)
+	err := s.db.QueryRowContext(ctx, `SELECT `+modCols+` FROM mods WHERE id = ?`, id).
+		Scan(&m.ID, &m.ModlistID, &m.Name, &m.Kind, &m.FileCount, &m.TotalSize, &m.ArchiveCount, &m.SharedCount)
 	return m, notFound(err)
 }
 
 // RootFolders lists the folders installed outside of mods\ (Stock Game, tools, ...).
 func (s *Store) RootFolders(ctx context.Context, modlistID string) ([]Mod, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, modlist_id, name, kind, file_count, total_size,
-		(SELECT COUNT(*) FROM mod_archives a WHERE a.mod_id = mods.id)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+modCols+`
 		FROM mods WHERE modlist_id = ? AND kind = 'root' ORDER BY name COLLATE NOCASE`, modlistID)
 	if err != nil {
 		return nil, err
@@ -203,7 +208,7 @@ func (s *Store) RootFolders(ctx context.Context, modlistID string) ([]Mod, error
 	var out []Mod
 	for rows.Next() {
 		var m Mod
-		if err := rows.Scan(&m.ID, &m.ModlistID, &m.Name, &m.Kind, &m.FileCount, &m.TotalSize, &m.ArchiveCount); err != nil {
+		if err := rows.Scan(&m.ID, &m.ModlistID, &m.Name, &m.Kind, &m.FileCount, &m.TotalSize, &m.ArchiveCount, &m.SharedCount); err != nil {
 			return nil, err
 		}
 		out = append(out, m)
@@ -279,6 +284,21 @@ type Archive struct {
 	NexusModID  int64
 	NexusFileID int64
 	GameFile    string
+
+	// Set by ModArchives: how the mod uses the archive.
+	Home      bool   // downloaded for this mod
+	HomeMod   string // the mod it's downloaded for, when not this one
+	Files     int    // files of the mod from this archive (incl. inside BSAs)
+	Bytes     int64
+	Patched   int
+	OtherUses []ArchiveUse // other mods that use the archive
+}
+
+// ArchiveUse is how one mod uses an archive.
+type ArchiveUse struct {
+	Mod     string
+	Files   int
+	Patched int
 }
 
 const archiveCols = `a.id, a.hash, a.name, a.size, a.kind, a.title, a.author, a.version,
@@ -293,31 +313,66 @@ func scanArchive(sc interface{ Scan(...any) error }, extra ...any) (Archive, err
 }
 
 func (s *Store) ModArchives(ctx context.Context, modID int64) ([]Archive, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+archiveCols+`
+	rows, err := s.db.QueryContext(ctx, `SELECT `+archiveCols+`, ma.home, ma.files, ma.bytes, ma.patched,
+			IFNULL((SELECT m.name FROM mod_archives h JOIN mods m ON m.id = h.mod_id
+				WHERE h.archive_id = a.id AND h.home LIMIT 1), '')
 		FROM mod_archives ma JOIN archives a ON a.id = ma.archive_id
-		WHERE ma.mod_id = ? ORDER BY ma.position`, modID)
+		WHERE ma.mod_id = ? ORDER BY NOT ma.home, ma.bytes DESC, ma.position`, modID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var out []Archive
 	for rows.Next() {
-		a, err := scanArchive(rows)
+		var home bool
+		var files, patched int
+		var bytes int64
+		var homeMod string
+		a, err := scanArchive(rows, &home, &files, &bytes, &patched, &homeMod)
 		if err != nil {
 			return nil, err
 		}
+		a.Home, a.Files, a.Bytes, a.Patched, a.HomeMod = home, files, bytes, patched, homeMod
 		out = append(out, a)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+
+	others, err := s.db.QueryContext(ctx, `SELECT ma.archive_id, m.name, ma.files, ma.patched
+		FROM mod_archives ma JOIN mods m ON m.id = ma.mod_id
+		WHERE ma.mod_id != ? AND ma.archive_id IN (SELECT archive_id FROM mod_archives WHERE mod_id = ?)
+		ORDER BY ma.bytes DESC`, modID, modID)
+	if err != nil {
+		return nil, err
+	}
+	defer others.Close()
+	byID := map[int64]*Archive{}
+	for i := range out {
+		byID[out[i].ID] = &out[i]
+	}
+	for others.Next() {
+		var id int64
+		var u ArchiveUse
+		if err := others.Scan(&id, &u.Mod, &u.Files, &u.Patched); err != nil {
+			return nil, err
+		}
+		if a := byID[id]; a != nil {
+			a.OtherUses = append(a.OtherUses, u)
+		}
+	}
+	return out, others.Err()
 }
 
-// ProfileArchives returns the archives of every mod in a profile, by mod id.
+// ProfileArchives returns the archives downloaded for each mod in a profile,
+// by mod id.
 func (s *Store) ProfileArchives(ctx context.Context, profileID int64) (map[int64][]Archive, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT `+archiveCols+`, ma.mod_id
 		FROM profile_entries e
 		JOIN mod_archives ma ON ma.mod_id = e.mod_id
 		JOIN archives a ON a.id = ma.archive_id
-		WHERE e.profile_id = ? ORDER BY e.position, ma.position`, profileID)
+		WHERE e.profile_id = ? AND ma.home ORDER BY e.position, ma.position`, profileID)
 	if err != nil {
 		return nil, err
 	}

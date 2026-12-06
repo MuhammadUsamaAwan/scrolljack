@@ -80,8 +80,12 @@ func Compare(installed []Installed, ar *fomod.Archive, plan map[string]string) *
 	out := map[string][]Entry{}
 
 	files := make(map[string]fomod.File, len(ar.Files))
+	byHash := map[string]fomod.File{}
 	for _, f := range ar.Files {
 		files[f.Lower] = f
+		if f.Hash != "" {
+			byHash[f.Hash] = f
+		}
 	}
 	byDest := make(map[string]*Installed, len(installed))
 	handled := map[string]bool{} // archive files accounted for
@@ -105,7 +109,20 @@ func Compare(installed []Installed, ar *fomod.Archive, plan map[string]string) *
 	for i := range installed {
 		in := &installed[i]
 		e := Entry{Path: in.Path, Size: in.Size}
+		if in.Size == 0 && in.Type == wabbajack.FromArchive {
+			e.Detail = "empty file"
+			out[Unchanged] = append(out[Unchanged], e)
+			continue
+		}
 		if !in.Own {
+			// Wabbajack may take a byte-identical copy from another mod's
+			// archive; if this archive has the same bytes, nothing changed.
+			if af, ok := byHash[in.Hash]; ok && in.ArchiveName != "" {
+				e.ArchivePath = af.Path
+				e.Detail = "identical to " + af.Path + "; the modlist copies it from " + in.ArchiveName
+				out[Unchanged] = append(out[Unchanged], e)
+				continue
+			}
 			e.Detail = origin(in)
 			out[Added] = append(out[Added], e)
 			continue
