@@ -1,0 +1,109 @@
+{{define "content"}}
+{{$ml := .Modlist}}
+<nav class="crumbs"><a href="/">← Library</a></nav>
+
+<section class="overview">
+  {{if $ml.Image}}<div class="banner"><img src="/modlists/{{$ml.ID}}/image" alt="" data-hide-on-error></div>{{end}}
+  <div class="overview-body">
+    <div class="title-row">
+      <div>
+        <h1>{{$ml.Name}}</h1>
+        {{if $ml.Author}}<p class="muted lead">by {{$ml.Author}}</p>{{end}}
+      </div>
+      <div class="actions">
+        {{if .Profiles}}<a class="btn" href="/modlists/{{$ml.ID}}/guide.md?profile={{.Profile.ID}}">Export guide (.md)</a>{{end}}
+        <form method="post" action="/modlists/{{$ml.ID}}/delete" data-confirm="Delete “{{$ml.Name}}” from your library? This removes the imported copy; your original .wabbajack file is not touched.">
+          <button class="btn danger" type="submit">Delete</button>
+        </form>
+      </div>
+    </div>
+    <div class="tags">
+      {{if $ml.GameType}}<span class="tag">{{title $ml.GameType}}</span>{{end}}
+      {{if $ml.Version}}<span class="tag outline">v{{$ml.Version}}</span>{{end}}
+      {{if $ml.IsNSFW}}<span class="tag danger">NSFW</span>{{end}}
+    </div>
+    {{if $ml.Description}}<p>{{$ml.Description}}</p>{{end}}
+    <dl class="stats">
+      <div><dt>Download</dt><dd>{{size $ml.DownloadSize}}</dd></div>
+      <div><dt>Installed</dt><dd>{{size $ml.InstallSize}}</dd></div>
+      <div><dt>Archives</dt><dd>{{$ml.ArchiveCount}}</dd></div>
+      {{if $ml.WabbajackVersion}}<div><dt>Wabbajack</dt><dd>{{$ml.WabbajackVersion}}</dd></div>{{end}}
+    </dl>
+    {{with .Links}}<div class="links">{{range .}}<a class="chip" href="{{.URL}}" target="_blank" rel="noopener noreferrer">{{.Label}} ↗</a>{{end}}</div>{{end}}
+  </div>
+</section>
+
+{{if .Profiles}}
+<section class="profile">
+  <div class="section-head">
+    <h2>Profile</h2>
+    {{if gt (len .Profiles) 1}}
+    <form method="get" class="inline-form">
+      <select name="profile" data-autosubmit aria-label="Profile">
+        {{range .Profiles}}<option value="{{.ID}}" {{if eq .ID $.Profile.ID}}selected{{end}}>{{.Name}}</option>{{end}}
+      </select>
+      <noscript><button class="btn small">Show</button></noscript>
+    </form>
+    {{else}}<span class="muted">{{.Profile.Name}}</span>{{end}}
+  </div>
+  {{with .ProfileFiles}}
+  <div class="profile-files">
+    {{range .}}<span class="chip file-chip"><a href="/profile-files/{{.ID}}?view=1" target="_blank" title="View">{{.Name}}</a><a href="/profile-files/{{.ID}}" class="file-dl" title="Download {{.Name}}" aria-label="Download {{.Name}}">↓</a></span>{{end}}
+  </div>
+  {{end}}
+</section>
+
+<section class="mods">
+  <div class="toolbar">
+    <input type="search" class="search" placeholder="Search {{.ModCount}} mods…" id="mod-search" aria-label="Search mods">
+    <label class="toggle"><input type="checkbox" id="hide-disabled"> Hide disabled</label>
+    <button class="btn ghost small" type="button" data-expand-all>Expand all</button>
+    <button class="btn ghost small" type="button" data-collapse-all>Collapse all</button>
+    <span class="muted small">{{.EnabledCount}} of {{.ModCount}} enabled</span>
+  </div>
+
+  {{range .Groups}}
+  <details class="group">
+    <summary><span class="group-name">{{.Name}}</span> <span class="muted small">{{plural (len .Mods) "mod"}}</span></summary>
+    <div class="group-body">
+      {{range .Mods}}
+      {{if .ModID}}
+      <details class="mod{{if not .Enabled}} disabled{{end}}" data-name="{{lower .Name}}" data-src="/mods/{{.ModID}}">
+        <summary>
+          <span class="order">{{.ModOrder}}</span>
+          <span class="mod-name">{{.Name}}</span>
+          <span class="meta muted small">{{if not .Enabled}}disabled · {{end}}{{plural .ArchiveCount "archive"}} · {{size .TotalSize}}</span>
+        </summary>
+        <div class="slot"><p class="muted small loading">Loading…</p></div>
+      </details>
+      {{else}}
+      <div class="mod empty-mod{{if not .Enabled}} disabled{{end}}" data-name="{{lower .Name}}">
+        <span class="order">{{.ModOrder}}</span>
+        <span class="mod-name">{{.Name}}</span>
+        <span class="meta muted small">{{if .Unmanaged}}game content{{else if not .Enabled}}disabled · no files{{else}}no files{{end}}</span>
+      </div>
+      {{end}}
+      {{end}}
+    </div>
+  </details>
+  {{end}}
+  <p class="muted empty" id="mod-empty" hidden>No mods match your search.</p>
+</section>
+{{end}}
+
+{{with .Roots}}
+<section class="roots">
+  <h2>Outside the mods folder</h2>
+  <p class="muted small">Files the modlist installs elsewhere, such as the game root, tools or Mod Organizer itself.</p>
+  {{range .}}
+  <details class="mod" data-src="/mods/{{.ID}}">
+    <summary>
+      <span class="mod-name">{{if .Name}}{{.Name}}{{else}}(install root){{end}}</span>
+      <span class="meta muted small">{{plural .FileCount "file"}} · {{size .TotalSize}}</span>
+    </summary>
+    <div class="slot"><p class="muted small loading">Loading…</p></div>
+  </details>
+  {{end}}
+</section>
+{{end}}
+{{end}}

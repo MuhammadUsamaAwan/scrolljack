@@ -1,0 +1,61 @@
+{{define "error"}}<p class="error">{{.}}</p>{{end}}
+
+{{define "patch_result"}}
+<div class="patch-result">
+  <ul class="checks">
+    {{if .SourceKnown}}
+    <li class="{{if .SourceOK}}ok{{else}}warn{{end}}">{{if .SourceOK}}The file you chose is the one this patch was made for.{{else}}The file you chose is not the one this patch was made for; the result is probably wrong.{{end}}</li>
+    {{end}}
+    <li class="{{if .OutputOK}}ok{{else}}warn{{end}}">{{if .OutputOK}}The patched file matches the modlist exactly.{{else}}The patched file does not match what the modlist expects.{{end}}</li>
+  </ul>
+  <p><a class="btn" href="/patched/{{.Token}}">Download patched {{.Name}}</a> <span class="muted small">{{size .OutputSize}}</span></p>
+  {{with .DiffNote}}<p class="muted small">{{.}}</p>{{end}}
+  {{with .Diff}}
+  <div class="diff">
+    {{range .}}{{if .Lines}}{{range .Lines}}<div class="dl op{{.Op}}"><span class="ln">{{if .A}}{{.A}}{{end}}</span><span class="ln">{{if .B}}{{.B}}{{end}}</span><span class="tx">{{.Text}}</span></div>{{end}}{{else}}<div class="skip">⋯ {{.Skipped}} unchanged lines</div>{{end}}{{end}}
+  </div>
+  {{end}}
+</div>
+{{end}}
+
+{{define "fomod_result"}}
+<div class="fomod">
+  {{if .MatchedName}}
+  <p class="check ok">This is <span class="mono">{{.MatchedName}}</span>, the archive the modlist uses.</p>
+  {{else if .ExpectedNames}}
+  <p class="check warn"><span class="mono">{{.UploadName}}</span> is not the exact archive this modlist uses (expected {{range $i, $n := .ExpectedNames}}{{if $i}}, {{end}}<span class="mono">{{$n}}</span>{{end}}). Results may be off if the mod changed between versions.</p>
+  {{end}}
+
+  {{if .Error}}
+  <p class="error">{{.Error}}</p>
+  {{else}}{{with .Result}}
+  <div class="fomod-head">
+    <h4>{{if .ModuleName}}{{.ModuleName}}{{else}}FOMOD installer{{end}}</h4>
+    <p class="muted small">The detected choices reproduce <strong>{{.Explained}}</strong> of the mod's {{.InstalledFiles}} installed files{{if .RequiredMatch.Total}} · required files {{.RequiredMatch.Matched}}/{{.RequiredMatch.Total}}{{end}}{{if .Conditional.Total}} · conditional files {{.Conditional.Matched}}/{{.Conditional.Total}}{{end}} · scanned in {{$.Elapsed}}</p>
+    {{if not .ModuleDepsMet}}<p class="check warn">The installer's own requirements don't seem to be met by this modlist.</p>{{end}}
+  </div>
+  {{range .Steps}}
+  <div class="step{{if not .Visible}} hidden-step{{end}}">
+    <h5>{{if .Name}}{{.Name}}{{else}}Step{{end}}{{if not .Visible}} <span class="muted small">(skipped by the installer for these choices)</span>{{end}}</h5>
+    {{range .Groups}}
+    <div class="fgroup">
+      <div class="fgroup-head">{{.Name}} <span class="muted small">{{title .Type}}</span></div>
+      <ul class="plugins">
+        {{range .Plugins}}
+        <li class="{{if .Selected}}selected {{.Confidence}}{{end}}">
+          <span class="mark">{{if .Selected}}✓{{end}}</span>
+          <span class="pname">{{.Name}}</span>
+          {{if .Selected}}<span class="tag conf">{{.Confidence}}</span>{{end}}
+          {{if .Evidence.Total}}<span class="muted small">{{.Evidence.Matched}}/{{.Evidence.Total}} files match</span>{{end}}
+          {{with .Note}}<span class="muted small">· {{.}}</span>{{end}}
+        </li>
+        {{end}}
+      </ul>
+    </div>
+    {{end}}
+  </div>
+  {{end}}
+  <p class="muted small legend"><strong>certain</strong>: installed files match this option and no other. <strong>likely</strong>: most of its files match. <strong>guess</strong>: no file evidence, so the installer default is shown.</p>
+  {{end}}{{end}}
+</div>
+{{end}}

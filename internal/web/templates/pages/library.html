@@ -1,0 +1,50 @@
+{{define "content"}}
+<section class="hero">
+  <h1>Turn <code>.wabbajack</code> files into readable modding guides</h1>
+  <p class="muted">See every mod, where to download it, which files it installs, and which installer options were used.</p>
+</section>
+
+<section class="import" id="import">
+  <label class="dropzone" id="dropzone">
+    <input type="file" accept=".wabbajack" id="import-file" hidden>
+    <strong>Drop a .wabbajack file here</strong>
+    <span class="muted">or click to choose one</span>
+  </label>
+  <div class="progress" id="import-progress" hidden>
+    <div class="bar"><span id="import-bar"></span></div>
+    <ol class="log" id="import-log"></ol>
+  </div>
+</section>
+
+<section>
+  <div class="section-head">
+    <h2>Library</h2>
+    {{if .Modlists}}<input type="search" class="search" placeholder="Search modlists…" data-filter=".card" aria-label="Search modlists">{{end}}
+  </div>
+  {{if .Modlists}}
+  <div class="grid">
+    {{range .Modlists}}
+    <article class="card" data-name="{{lower .Name}} {{lower .Author}} {{lower .GameType}} {{lower .Description}}">
+      <a href="/modlists/{{.ID}}" class="card-link" aria-label="Open {{.Name}}">
+        <div class="thumb">{{if .Image}}<img src="/modlists/{{.ID}}/image" alt="" loading="lazy" data-hide-on-error>{{end}}</div>
+        <div class="card-body">
+          <h3>{{.Name}}</h3>
+          {{if .Author}}<p class="muted">by {{.Author}}</p>{{end}}
+          <div class="tags">
+            {{if .GameType}}<span class="tag">{{title .GameType}}</span>{{end}}
+            {{if .Version}}<span class="tag outline">v{{.Version}}</span>{{end}}
+            {{if .IsNSFW}}<span class="tag danger">NSFW</span>{{end}}
+          </div>
+          {{if .Description}}<p class="desc">{{.Description}}</p>{{end}}
+          <p class="muted small">{{size .DownloadSize}} download · {{plural .ArchiveCount "archive"}} · imported {{date .CreatedAt}}</p>
+        </div>
+      </a>
+    </article>
+    {{end}}
+  </div>
+  <p class="muted empty" data-filter-empty hidden>No modlists match your search.</p>
+  {{else}}
+  <p class="muted empty">Nothing here yet. Import a .wabbajack file to get started.</p>
+  {{end}}
+</section>
+{{end}}

@@ -1,0 +1,44 @@
+{{define "mod"}}
+<div class="mod-body">
+  {{if .Archives}}
+  <ul class="archives">
+    {{range .Archives}}
+    <li class="archive">
+      <div class="archive-head">
+        <span class="tag kind">{{kindLabel .Kind}}</span>
+        <span class="mono">{{.Name}}</span>
+        <span class="muted small">{{size .Size}}</span>
+      </div>
+      {{if or .Title .Author .Version}}
+      <div class="muted small">{{.Title}}{{if .Version}} · v{{.Version}}{{end}}{{if .Author}} · by {{.Author}}{{end}}</div>
+      {{end}}
+      {{if eq .Kind "GameFileSource"}}
+      <div class="muted small">Copied from your game installation{{if .GameFile}}: <span class="mono">{{.GameFile}}</span>{{end}}</div>
+      {{end}}
+      {{with links .}}<div class="links">{{range .}}<a class="chip" href="{{.URL}}" target="_blank" rel="noopener noreferrer">{{.Label}} ↗</a>{{end}}</div>{{end}}
+      {{if .Prompt}}<p class="prompt">{{.Prompt}}</p>{{end}}
+      {{if .Description}}<p class="muted small clamp">{{.Description}}</p>{{end}}
+    </li>
+    {{end}}
+  </ul>
+  {{else}}
+  <p class="muted small">Nothing to download: every file of this {{if eq .Mod.Kind "root"}}folder{{else}}mod{{end}} is stored in, or generated from, the .wabbajack file.</p>
+  {{end}}
+
+  <details class="sub" data-src="/mods/{{.Mod.ID}}/files">
+    <summary>Files <span class="muted small">{{.Mod.FileCount}} · {{size .Mod.TotalSize}}</span></summary>
+    <div class="slot"><p class="muted small loading">Loading…</p></div>
+  </details>
+
+  {{if and .Archives (eq .Mod.Kind "mod")}}
+  <details class="sub">
+    <summary>Detect FOMOD options</summary>
+    <form class="tool" method="post" action="/mods/{{.Mod.ID}}/fomod" enctype="multipart/form-data" data-async>
+      <p class="muted small">Wabbajack doesn't record installer choices. Choose this mod's downloaded archive (zip, 7z or rar) and Scrolljack will compare each installer option with the files the modlist installs. Nothing is uploaded anywhere: the file stays on this computer.</p>
+      <label class="btn file"><input type="file" name="archive" accept=".zip,.7z,.rar" required data-autosubmit> Choose archive…</label>
+    </form>
+    <div class="result"></div>
+  </details>
+  {{end}}
+</div>
+{{end}}
