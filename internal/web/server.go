@@ -168,9 +168,16 @@ func logRequests(next http.Handler) http.Handler {
 	})
 }
 
+// cacheFor lets browsers keep fingerprinted assets (?v=...) forever; a new
+// build changes the fingerprint. Anything else is revalidated every time so
+// an upgrade never runs with stale JavaScript or CSS.
 func cacheFor(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "public, max-age=3600")
+		if r.URL.Query().Get("v") != "" {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		} else {
+			w.Header().Set("Cache-Control", "no-cache")
+		}
 		next.ServeHTTP(w, r)
 	})
 }
