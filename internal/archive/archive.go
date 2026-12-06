@@ -61,7 +61,7 @@ func walkZip(path string, fn WalkFunc) error {
 		}
 		f := f
 		e := Entry{Path: clean(f.Name), Size: int64(f.UncompressedSize64)}
-		if err := fn(e, func() (io.ReadCloser, error) { return f.Open() }); err != nil {
+		if err := fn(e, func() (io.ReadCloser, error) { return openZip(f) }); err != nil {
 			return err
 		}
 	}
