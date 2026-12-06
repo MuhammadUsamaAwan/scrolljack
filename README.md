@@ -32,7 +32,11 @@ CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o s
 CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o scrolljack .
 ```
 
-Pushing a `v*` tag builds all platforms and attaches them to a GitHub release (`.github/workflows/release.yml`).
+CI (`.github/workflows/release.yml`) builds every platform on each push to `main` and each PR; the binaries are downloadable from the run's **Artifacts**. To publish a release, push a tag:
+
+```bash
+git tag v0.2.0 && git push origin v0.2.0
+```
 
 Options:
 

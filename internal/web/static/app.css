@@ -266,10 +266,11 @@ details[open] > summary::before { transform: rotate(45deg); }
 .plugins li { display: flex; flex-wrap: wrap; gap: .4rem; align-items: baseline; padding: .15rem .4rem; border-radius: 6px; font-size: .88rem; color: var(--muted); }
 .plugins .mark { width: 1ch; color: var(--ok); font-weight: 700; }
 .plugins li.selected { color: var(--text); font-weight: 600; }
-.plugins li.selected.certain, .plugins li.selected.likely { background: var(--ok-bg); }
-.plugins li.selected.guess { background: var(--warn-bg); }
-.plugins li.selected.guess .mark { color: var(--warn); }
-.conf { font-weight: 600; }
+.plugins li.selected { background: var(--surface-2); }
+.verdict { margin-left: .3rem; }
+.v-certain { background: var(--ok-bg); color: var(--ok); }
+.v-unsure { background: var(--warn-bg); color: var(--warn); }
+.verdict-note { margin: .2rem 0 0 1.4rem; }
 .legend { margin-top: .8rem; }
 
 .notice { text-align: center; padding: 4rem 1rem; }

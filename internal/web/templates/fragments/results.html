@@ -23,7 +23,7 @@
   {{if .MatchedName}}
   <p class="check ok">This is <span class="mono">{{.MatchedName}}</span>, the archive the modlist uses.</p>
   {{else if .ExpectedNames}}
-  <p class="check warn"><span class="mono">{{.UploadName}}</span> is not the exact archive this modlist uses (expected {{range $i, $n := .ExpectedNames}}{{if $i}}, {{end}}<span class="mono">{{$n}}</span>{{end}}). Results may be off if the mod changed between versions.</p>
+  <p class="check warn"><span class="mono">{{.UploadName}}</span> is not the exact archive this modlist uses (expected {{range $i, $n := .ExpectedNames}}{{if $i}}, {{end}}<span class="mono">{{$n}}</span>{{end}}).{{if .ComparedName}} Comparing it with the files installed from <span class="mono">{{.ComparedName}}</span>.{{end}} Results may be off if the mod changed between versions.</p>
   {{end}}
 
   {{if .Error}}
@@ -31,31 +31,33 @@
   {{else}}{{with .Result}}
   <div class="fomod-head">
     <h4>{{if .ModuleName}}{{.ModuleName}}{{else}}FOMOD installer{{end}}</h4>
-    <p class="muted small">The detected choices reproduce <strong>{{.Explained}}</strong> of the mod's {{.InstalledFiles}} installed files{{if .RequiredMatch.Total}} · required files {{.RequiredMatch.Matched}}/{{.RequiredMatch.Total}}{{end}}{{if .Conditional.Total}} · conditional files {{.Conditional.Matched}}/{{.Conditional.Total}}{{end}} · scanned in {{$.Elapsed}}</p>
+    <p class="muted small">Installing with these choices reproduces <strong>{{.Explained}}</strong> of the {{.OwnFiles}} files the modlist installs from this archive{{if .Missing}} · {{.Missing}} not produced{{end}}{{if .Extra}} · {{.Extra}} extra the modlist doesn't have{{end}} · scanned in {{$.Elapsed}}</p>
     {{if not .ModuleDepsMet}}<p class="check warn">The installer's own requirements don't seem to be met by this modlist.</p>{{end}}
+    {{if not .Exhaustive}}<p class="check warn">This installer is very large, so the search stopped early. Choices marked certain are still reliable.</p>{{end}}
   </div>
   {{range .Steps}}
   <div class="step{{if not .Visible}} hidden-step{{end}}">
-    <h5>{{if .Name}}{{.Name}}{{else}}Step{{end}}{{if not .Visible}} <span class="muted small">(skipped by the installer for these choices)</span>{{end}}</h5>
+    <h5>{{if .Name}}{{.Name}}{{else}}Step{{end}}{{if not .Visible}} <span class="muted small">(the installer skips this step for these choices)</span>{{end}}</h5>
     {{range .Groups}}
     <div class="fgroup">
-      <div class="fgroup-head">{{.Name}} <span class="muted small">{{title .Type}}</span></div>
+      <div class="fgroup-head">{{.Name}} <span class="muted small">{{title .Type}}</span>{{with .Verdict}} <span class="tag verdict v-{{lower .}}">{{.}}</span>{{end}}</div>
       <ul class="plugins">
         {{range .Plugins}}
-        <li class="{{if .Selected}}selected {{.Confidence}}{{end}}">
+        <li class="{{if .Selected}}selected{{end}}">
           <span class="mark">{{if .Selected}}✓{{end}}</span>
           <span class="pname">{{.Name}}</span>
-          {{if .Selected}}<span class="tag conf">{{.Confidence}}</span>{{end}}
           {{if .Evidence.Total}}<span class="muted small">{{.Evidence.Matched}}/{{.Evidence.Total}} files match</span>{{end}}
           {{with .Note}}<span class="muted small">· {{.}}</span>{{end}}
         </li>
         {{end}}
       </ul>
+      {{if .Ties}}<p class="muted small verdict-note">Fits equally well: {{range $i, $n := .Ties}}{{if $i}}, {{end}}<strong>{{$n}}</strong>{{end}}. The modlist's files can't tell these apart.</p>{{end}}
+      {{if and .Same (ne .Verdict "unsure")}}<p class="muted small verdict-note">{{if eq .Verdict "no effect"}}Any choice here installs the same files.{{else}}Same files as: {{range $i, $n := .Same}}{{if $i}}, {{end}}{{$n}}{{end}}.{{end}}</p>{{end}}
     </div>
     {{end}}
   </div>
   {{end}}
-  <p class="muted small legend"><strong>certain</strong>: installed files match this option and no other. <strong>likely</strong>: most of its files match. <strong>guess</strong>: no file evidence, so the installer default is shown.</p>
+  <p class="muted small legend"><strong>certain</strong>: every other choice fits the modlist's files worse. <strong>no effect</strong>: the choice doesn't change which files get installed. <strong>unsure</strong>: another choice fits just as well.</p>
   {{end}}{{end}}
 </div>
 {{end}}

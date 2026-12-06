@@ -1,6 +1,6 @@
 package store
 
-const schemaVersion = 1
+const schemaVersion = 2
 
 const schema = `
 CREATE TABLE IF NOT EXISTS modlists (
@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS modlists (
 	download_size     INTEGER NOT NULL DEFAULT 0,
 	install_size      INTEGER NOT NULL DEFAULT 0,
 	archive_count     INTEGER NOT NULL DEFAULT 0,
+	has_source_paths  INTEGER NOT NULL DEFAULT 0,
 	created_at        TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
 );
 
@@ -99,7 +100,15 @@ CREATE TABLE IF NOT EXISTS mod_files (
 	patch_id     TEXT NOT NULL,
 	from_hash    TEXT NOT NULL,
 	archive_hash TEXT NOT NULL,
+	archive_path TEXT NOT NULL DEFAULT '',
 	bsa_files    INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_mod_files_mod ON mod_files(mod_id);
 `
+
+// Columns added after schema version 1. CREATE TABLE IF NOT EXISTS leaves
+// existing tables alone, so they are added explicitly when missing.
+var addedColumns = []struct{ table, column, def string }{
+	{"modlists", "has_source_paths", "INTEGER NOT NULL DEFAULT 0"},
+	{"mod_files", "archive_path", "TEXT NOT NULL DEFAULT ''"},
+}
