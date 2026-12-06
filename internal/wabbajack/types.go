@@ -31,6 +31,8 @@ type Archive struct {
 type ArchiveState struct {
 	Type        string  `json:"$type"`
 	URL         *string `json:"Url,omitempty"`
+	IPS4URL     *string `json:"IPS4Url,omitempty"` // LoversLab, VectorPlexus
+	FullURL     *string `json:"FullURL,omitempty"` // TESAlliance
 	Prompt      *string `json:"Prompt,omitempty"`
 	ID          *string `json:"Id,omitempty"`
 	Author      *string `json:"Author,omitempty"`
@@ -57,7 +59,16 @@ type Directive struct {
 	FromHash        *string     `json:"FromHash,omitempty"`
 	PatchID         *string     `json:"PatchID,omitempty"`
 	TempID          *string     `json:"TempID,omitempty"`
+	ImageState      *ImageState `json:"ImageState,omitempty"`
 	FileStates      []FileState `json:"FileStates,omitempty"`
+}
+
+// ImageState describes the texture a TransformedTexture is converted to.
+type ImageState struct {
+	Width     int    `json:"Width"`
+	Height    int    `json:"Height"`
+	Format    string `json:"Format"`
+	MipLevels int    `json:"MipLevels"`
 }
 
 type FileState struct {

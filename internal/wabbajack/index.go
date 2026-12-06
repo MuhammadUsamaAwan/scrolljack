@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"fmt"
+	"path"
 	"regexp"
 	"sort"
 	"strconv"
@@ -44,6 +45,9 @@ type Mod struct {
 	Kind     string
 	Files    []ModFile
 	Archives []ArchiveUse // in order of first use
+	// InstalledFrom is the archive file name Mod Organizer recorded in the
+	// mod's meta.ini (installationFile), if any.
+	InstalledFrom string
 }
 
 // ArchiveUse records how much of a mod comes from one archive, counting
@@ -78,6 +82,7 @@ type ModFile struct {
 	FromHash    string // expected hash of the file a patch applies to
 	ArchiveHash string // first archive the file comes from, if any
 	ArchivePath string // path of the source file inside that archive
+	Detail      string // e.g. what a transformed texture is converted to
 	BSAFiles    int    // number of files packed, for CreateBSA
 }
 
@@ -144,7 +149,8 @@ func BuildIndex(ml *Modlist, read DataReader) (*Index, error) {
 
 	mods := map[string]*Mod{}
 	var modOrder []string
-	uses := map[*Mod]map[string]int{} // archive hash -> index in m.Archives
+	installedFrom := map[string]string{} // lower-case mod name -> archive name
+	uses := map[*Mod]map[string]int{}    // archive hash -> index in m.Archives
 
 	getMod := func(name, kind string) *Mod {
 		key := kind + "\x00" + strings.ToLower(name)
@@ -211,7 +217,16 @@ func BuildIndex(ml *Modlist, read DataReader) (*Index, error) {
 
 		case top == modsDir && len(parts) >= 3:
 			if strings.EqualFold(parts[len(parts)-1], "meta.ini") && len(parts) == 3 {
-				continue // Mod Organizer bookkeeping, not part of the mod
+				// Mod Organizer bookkeeping, not part of the mod, but it
+				// records which archive the mod was installed from.
+				// Applied later, and only to mods with files: separators and
+				// empty mods have a meta.ini too.
+				if id := deref(d.SourceDataID); id != "" {
+					if raw, err := read(id); err == nil {
+						installedFrom[strings.ToLower(parts[1])] = installationFile(raw)
+					}
+				}
+				continue
 			}
 			m := getMod(parts[1], KindMod)
 			m.Files = append(m.Files, modFile(d, strings.Join(parts[2:], `\`), bsaSources))
@@ -291,6 +306,12 @@ func BuildIndex(ml *Modlist, read DataReader) (*Index, error) {
 		}
 	}
 
+	for _, key := range modOrder {
+		if m := mods[key]; m.Kind == KindMod {
+			m.InstalledFrom = installedFrom[strings.ToLower(m.Name)]
+		}
+	}
+
 	ordered := make([]*Mod, len(modOrder))
 	active := make(map[*Mod]bool, len(modOrder))
 	for i, key := range modOrder {
@@ -357,6 +378,12 @@ func modFile(d *Directive, rel string, bsaSources map[string][]bsaSource) ModFil
 	if len(d.ArchiveHashPath) > 1 {
 		f.ArchivePath = d.ArchiveHashPath[1]
 	}
+	if s := d.ImageState; s != nil && d.Type == TransformedTexture {
+		f.Detail = fmt.Sprintf("%s %d×%d", strings.TrimSuffix(s.Format, "_UNORM"), s.Width, s.Height)
+		if s.MipLevels > 0 {
+			f.Detail += fmt.Sprintf(", %d mips", s.MipLevels)
+		}
+	}
 	return f
 }
 
@@ -413,7 +440,7 @@ func archiveInfo(a *Archive) ArchiveInfo {
 		info.Version = deref(s.Version)
 		info.Description = deref(s.Description)
 		info.Prompt = deref(s.Prompt)
-		info.URL = deref(s.URL)
+		info.URL = firstNonEmpty(deref(s.URL), deref(s.IPS4URL), deref(s.FullURL))
 		info.GameFile = deref(s.GameFile)
 		info.NexusGame = deref(s.GameName)
 		if s.ModID != nil {
@@ -459,20 +486,44 @@ func archiveInfo(a *Archive) ArchiveInfo {
 
 // downloaderKind turns "NexusDownloader, Wabbajack.Lib" or
 // "WabbajackCDNDownloader+State, Wabbajack.Lib" into "Nexus" / "WabbajackCDN".
+// Both the legacy and the short names are valid ("LoversLabOAuthDownloader,
+// Wabbajack.Lib" and "LoversLab").
 func downloaderKind(t string) string {
 	t, _, _ = strings.Cut(t, ",")
 	t, _, _ = strings.Cut(t, "+")
-	t = strings.TrimSpace(t)
-	return strings.TrimSuffix(t, "Downloader")
+	t = strings.TrimSuffix(strings.TrimSpace(t), "Downloader")
+	return strings.TrimSuffix(t, "OAuth")
 }
 
-// nexusDomains covers Wabbajack game names whose Nexus domain is not simply
-// the lowercased name.
+var iniInstallationFile = regexp.MustCompile(`(?im)^\s*installationFile\s*=\s*(.*?)\s*$`)
+
+// installationFile returns the archive file name from a Mod Organizer
+// meta.ini ("installationFile" may be a full path or just the name).
+func installationFile(metaIni []byte) string {
+	m := iniInstallationFile.FindSubmatch(metaIni)
+	if m == nil {
+		return ""
+	}
+	name := strings.Trim(strings.ReplaceAll(string(m[1]), `\\`, `\`), `"`)
+	if name == "" {
+		return ""
+	}
+	return path.Base(strings.ReplaceAll(name, `\`, "/"))
+}
+
+// nexusDomains covers the games in Wabbajack's GameRegistry whose Nexus
+// domain is not simply the lowercased enum name.
 var nexusDomains = map[string]string{
-	"falloutnewvegas": "newvegas",
-	"skyrimvr":        "skyrimspecialedition",
-	"fallout4vr":      "fallout4",
-	"enderalse":       "enderalspecialedition",
+	"falloutnewvegas":  "newvegas",
+	"skyrimvr":         "skyrimspecialedition",
+	"fallout4vr":       "fallout4",
+	"dragonageorigins": "dragonage",
+	"sims4":            "thesims4",
+	"stalker2":         "stalker2heartofchornobyl",
+	"sevendaystodie":   "7daystodie",
+	"vtmb":             "vampirebloodlines",
+	"vtmb2":            "vtmbloodlines2",
+	"moddingtools":     "site",
 }
 
 // NexusDomain returns the nexusmods.com path segment for a Wabbajack game name.
@@ -519,6 +570,11 @@ func firstNonEmpty(v ...string) string {
 
 // pickHomes decides, for every archive, which mod it's downloaded for.
 //
+// The strongest signal is Mod Organizer's own record: the archive named in
+// a mod's meta.ini (installationFile) is the one it was installed from.
+// Several folders can be installed from one archive, and plenty of mods
+// have no such record, so the rules below break ties and fill the gaps.
+//
 // Bytes alone mislead: patcher outputs (ParallaxGen, Pandora, ...) rebuild
 // files from many archives and their patched copies can outweigh the real
 // mod, and mods can borrow large identical files from another mod's
@@ -534,14 +590,18 @@ func firstNonEmpty(v ...string) string {
 // folder however much of them a mod rebuilds.
 func pickHomes(mods []*Mod, archives map[string]*ArchiveInfo, active map[*Mod]bool) {
 	type best struct {
-		mod      *Mod
-		tier     int
-		original bool
-		active   bool
-		score    int64
-		files    int
+		mod       *Mod
+		installed bool
+		tier      int
+		original  bool
+		active    bool
+		score     int64
+		files     int
 	}
 	better := func(c, b best) bool {
+		if c.installed != b.installed {
+			return c.installed
+		}
 		if c.tier != b.tier {
 			return c.tier > b.tier
 		}
@@ -567,7 +627,8 @@ func pickHomes(mods []*Mod, archives map[string]*ArchiveInfo, active map[*Mod]bo
 		for _, u := range m.Archives {
 			a := archives[u.Hash]
 			original := u.Patched*2 <= u.Files && u.Files*5 >= maxFiles[u.Hash] && (a == nil || a.Kind != "GameFileSource")
-			c := best{mod: m, tier: nameTier(m.Name, a), original: original, active: active[m], score: u.Bytes - u.PatchedBytes/2, files: u.Files}
+			installed := a != nil && m.InstalledFrom != "" && strings.EqualFold(m.InstalledFrom, a.Name)
+			c := best{mod: m, installed: installed, tier: nameTier(m.Name, a), original: original, active: active[m], score: u.Bytes - u.PatchedBytes/2, files: u.Files}
 			b, ok := homes[u.Hash]
 			if !ok || better(c, b) {
 				homes[u.Hash] = c

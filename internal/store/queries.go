@@ -230,11 +230,12 @@ type ModFile struct {
 	ArchiveHash string
 	ArchivePath string
 	ArchiveName string
+	Detail      string
 	BSAFiles    int
 }
 
 const modFileCols = `f.id, f.mod_id, m.modlist_id, f.path, f.type, f.hash, f.size, f.data_id, f.patch_id, f.from_hash,
-	f.archive_hash, f.archive_path, IFNULL(a.name, ''), f.bsa_files`
+	f.archive_hash, f.archive_path, IFNULL(a.name, ''), f.detail, f.bsa_files`
 
 const modFileFrom = ` FROM mod_files f JOIN mods m ON m.id = f.mod_id
 	LEFT JOIN archives a ON a.modlist_id = m.modlist_id AND a.hash = f.archive_hash AND f.archive_hash != ''`
@@ -242,7 +243,7 @@ const modFileFrom = ` FROM mod_files f JOIN mods m ON m.id = f.mod_id
 func scanModFile(sc interface{ Scan(...any) error }) (ModFile, error) {
 	var f ModFile
 	err := sc.Scan(&f.ID, &f.ModID, &f.ModlistID, &f.Path, &f.Type, &f.Hash, &f.Size, &f.DataID, &f.PatchID,
-		&f.FromHash, &f.ArchiveHash, &f.ArchivePath, &f.ArchiveName, &f.BSAFiles)
+		&f.FromHash, &f.ArchiveHash, &f.ArchivePath, &f.ArchiveName, &f.Detail, &f.BSAFiles)
 	return f, err
 }
 
@@ -407,4 +408,40 @@ func notFound(err error) error {
 		return ErrNotFound
 	}
 	return err
+}
+
+// FilesElsewhere finds files at the given paths (case-insensitive, '\'
+// separated, relative to a mod folder) in the modlist's other mods.
+// The result maps the lower-case path to (mod name, hash) pairs.
+func (s *Store) FilesElsewhere(ctx context.Context, modlistID string, excludeModID int64, paths []string) (map[string][][2]string, error) {
+	out := map[string][][2]string{}
+	const chunk = 500
+	for start := 0; start < len(paths); start += chunk {
+		part := paths[start:min(start+chunk, len(paths))]
+		args := []any{modlistID, excludeModID}
+		marks := make([]string, len(part))
+		for i, p := range part {
+			marks[i] = "?"
+			args = append(args, strings.ToLower(strings.ReplaceAll(p, "/", `\`)))
+		}
+		rows, err := s.db.QueryContext(ctx, `SELECT lower(f.path), m.name, f.hash FROM mod_files f JOIN mods m ON m.id = f.mod_id
+			WHERE m.modlist_id = ? AND m.id != ? AND m.kind = 'mod' AND lower(f.path) IN (`+strings.Join(marks, ",")+`)
+			ORDER BY m.name COLLATE NOCASE`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var p, mod, hash string
+			if err := rows.Scan(&p, &mod, &hash); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			out[p] = append(out[p], [2]string{mod, hash})
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }

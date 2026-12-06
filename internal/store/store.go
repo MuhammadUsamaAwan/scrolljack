@@ -161,8 +161,8 @@ func insertContents(ctx context.Context, tx *sql.Tx, id string, idx *wabbajack.I
 		return err
 	}
 	insFile, err := tx.PrepareContext(ctx, `INSERT INTO mod_files
-		(mod_id, path, type, hash, size, data_id, patch_id, from_hash, archive_hash, archive_path, bsa_files)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+		(mod_id, path, type, hash, size, data_id, patch_id, from_hash, archive_hash, archive_path, detail, bsa_files)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		return err
 	}
@@ -186,7 +186,7 @@ func insertContents(ctx context.Context, tx *sql.Tx, id string, idx *wabbajack.I
 		}
 		for _, f := range m.Files {
 			if _, err := insFile.ExecContext(ctx, modID, f.Path, f.Type, f.Hash, f.Size, f.DataID, f.PatchID,
-				f.FromHash, f.ArchiveHash, f.ArchivePath, f.BSAFiles); err != nil {
+				f.FromHash, f.ArchiveHash, f.ArchivePath, f.Detail, f.BSAFiles); err != nil {
 				return fmt.Errorf("saving files of %s: %w", m.Name, err)
 			}
 		}

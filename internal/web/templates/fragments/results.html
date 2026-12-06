@@ -41,7 +41,7 @@
     <input type="search" class="search" placeholder="Filter files…" data-row-filter aria-label="Filter files">
   </div>
   {{range .Sections}}
-  <details class="csection st-{{.Status}}" data-section="{{.Status}}" {{if or (eq .Status "deleted") (eq .Status "replaced") (eq .Status "modified") (eq .Status "added")}}open{{end}}>
+  <details class="csection st-{{.Status}}" data-section="{{.Status}}" {{if or (eq .Status "deleted") (eq .Status "moved") (eq .Status "replaced") (eq .Status "modified") (eq .Status "added")}}open{{end}}>
     <summary><span class="dot"></span>{{.Title}} <span class="muted small">{{len .Entries}}</span></summary>
     <p class="muted small help">{{.Help}}</p>
     <div class="table-wrap">
@@ -52,7 +52,7 @@
         <tr data-name="{{lower $e.Path}} {{lower $e.ArchivePath}}">
           <td class="mono path">{{if $e.Path}}{{$e.Path}}{{else}}{{$e.ArchivePath}}{{end}}</td>
           <td class="num">{{size $e.Size}}</td>
-          <td class="small">{{$e.Detail}}{{if and $e.Path $e.ArchivePath (or (eq $st "deleted") (eq $st "replaced"))}} <span class="muted">in archive:</span> <span class="muted mono">{{$e.ArchivePath}}</span>{{end}}</td>
+          <td class="small">{{$e.Detail}}{{if and $e.Path $e.ArchivePath (or (eq $st "deleted") (eq $st "moved") (eq $st "replaced"))}} <span class="muted">in archive:</span> <span class="muted mono">{{$e.ArchivePath}}</span>{{end}}</td>
         </tr>
       {{end}}{{end}}
       </tbody>

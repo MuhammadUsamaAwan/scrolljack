@@ -239,11 +239,29 @@ func (s *Server) handleCompare(w http.ResponseWriter, r *http.Request) {
 	installed := make([]modcompare.Installed, 0, len(files))
 	for _, f := range files {
 		installed = append(installed, modcompare.Installed{
-			Path: f.Path, Type: f.Type, Hash: f.Hash, Size: f.Size,
+			Path: f.Path, Type: f.Type, Hash: f.Hash, Size: f.Size, Detail: f.Detail,
 			ArchiveName: f.ArchiveName, ArchivePath: f.ArchivePath, Own: isOwn(f),
 		})
 	}
 	page.Compare = modcompare.Compare(installed, ar, plan)
+
+	// A file missing here may have been moved to another mod (a settings or
+	// patch folder) rather than deleted.
+	if deleted := page.Compare.DeletedPaths(); len(deleted) > 0 {
+		found, err := s.store.FilesElsewhere(ctx, mod.ModlistID, mod.ID, deleted)
+		if err != nil {
+			log.Printf("compare: looking up moved files: %v", err)
+		} else {
+			elsewhere := make(map[string][]modcompare.Elsewhere, len(found))
+			for p, hits := range found {
+				key := fomod.NormalizeInstalled(p)
+				for _, h := range hits {
+					elsewhere[key] = append(elsewhere[key], modcompare.Elsewhere{Mod: h[0], Hash: h[1]})
+				}
+			}
+			page.Compare.MarkMoved(elsewhere)
+		}
+	}
 	page.Elapsed = since(start)
 	s.tmpl.fragment(w, "compare_result", page)
 }

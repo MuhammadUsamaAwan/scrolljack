@@ -4,7 +4,7 @@ const schemaVersion = 3
 
 // IndexVersion is bumped whenever the import derives new data from the
 // .wabbajack file; older modlists are re-indexed from their stored file.
-const IndexVersion = 10
+const IndexVersion = 12
 
 const schema = `
 CREATE TABLE IF NOT EXISTS modlists (
@@ -109,6 +109,7 @@ CREATE TABLE IF NOT EXISTS mod_files (
 	from_hash    TEXT NOT NULL,
 	archive_hash TEXT NOT NULL,
 	archive_path TEXT NOT NULL DEFAULT '',
+	detail       TEXT NOT NULL DEFAULT '',
 	bsa_files    INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_mod_files_mod ON mod_files(mod_id);
@@ -122,5 +123,6 @@ var addedColumns = []struct{ table, column, def string }{
 	{"mod_archives", "bytes", "INTEGER NOT NULL DEFAULT 0"},
 	{"mod_archives", "home", "INTEGER NOT NULL DEFAULT 1"},
 	{"mod_archives", "patched", "INTEGER NOT NULL DEFAULT 0"},
+	{"mod_files", "detail", "TEXT NOT NULL DEFAULT ''"},
 	{"mod_files", "archive_path", "TEXT NOT NULL DEFAULT ''"},
 }
