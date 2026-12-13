@@ -107,7 +107,7 @@ func TestUpgradeAndReindex(t *testing.T) {
 	}
 
 	ml2, idx2 := testIndex()
-	if err := s.Import(ctx, "new", "src", ml2, idx2); err != nil {
+	if err := s.Import(ctx, "new", "src", Source{}, ml2, idx2); err != nil {
 		t.Fatal(err)
 	}
 	if v, _ := s.IndexVersion(ctx, "new"); v != IndexVersion {

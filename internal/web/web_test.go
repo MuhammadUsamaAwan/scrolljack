@@ -4,16 +4,19 @@ import (
 	"archive/zip"
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"scrolljack/internal/wabbajack"
 
@@ -341,5 +344,132 @@ func TestImportRejectsGarbage(t *testing.T) {
 	entries, _ := os.ReadDir(srv.listDir)
 	if len(entries) != 0 {
 		t.Errorf("failed import left files behind: %v", entries)
+	}
+}
+
+// A linked folder's .wabbajack files are read in place, and the library
+// follows the folder as files are added, changed, broken and deleted.
+func TestLinkedFolder(t *testing.T) {
+	srv, err := New(t.TempDir(), func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	ts := httptest.NewUnstartedServer(nil)
+	ts.Config.Handler = srv.Handler(ts.Listener.Addr().String())
+	ts.Start()
+	defer ts.Close()
+	c := client{t: t, base: ts.URL}
+
+	post := func(path string, form url.Values) int {
+		req, _ := http.NewRequest("POST", ts.URL+path, strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		status, _ := c.do(req)
+		return status
+	}
+	// sync loads the library, follows the folder sync it starts (if any) and
+	// returns the library as it is afterwards.
+	sync := func() (log string, failed bool, library string) {
+		_, body := c.get("/")
+		if m := regexp.MustCompile(`data-sync="(\w+)"`).FindStringSubmatch(body); m != nil {
+			res, err := http.Get(ts.URL + "/import/" + m[1] + "/events")
+			if err != nil {
+				t.Fatal(err)
+			}
+			all, _ := io.ReadAll(res.Body)
+			res.Body.Close()
+			log, failed = string(all), strings.Contains(string(all), `"failed":true`)
+		}
+		_, library = c.get("/")
+		if strings.Contains(library, "data-sync=") {
+			t.Fatal("library still syncing after a sync finished")
+		}
+		return log, failed, library
+	}
+
+	dir := t.TempDir()
+	list := filepath.Join(dir, "fixture.wabbajack")
+	data, _ := os.ReadFile(fixture(t))
+	os.WriteFile(list, data, 0o644)
+
+	if status := post("/folders", url.Values{"path": {"relative/path"}}); status != 500 {
+		t.Errorf("relative folder accepted: %d", status)
+	}
+	srv.pickFolder = func(context.Context) (string, error) { return "", nil }
+	if status := post("/folders/pick", nil); status != 200 {
+		t.Errorf("cancelled dialog: %d", status)
+	}
+	if _, body := c.get("/"); strings.Contains(body, "folder-list") {
+		t.Error("cancelled dialog added a folder")
+	}
+	srv.pickFolder = func(context.Context) (string, error) { return dir, nil }
+	if status := post("/folders/pick", nil); status != 200 {
+		t.Fatalf("pick folder: %d", status)
+	}
+	// A typed path, quoted as Explorer copies it, is the same folder.
+	if status := post("/folders", url.Values{"path": {`"` + dir + `"`}}); status != 200 {
+		t.Fatalf("add folder: %d", status)
+	}
+	log, failed, library := sync()
+	if failed {
+		t.Fatalf("sync failed: %s", log)
+	}
+	mustContain(t, "library", library, "Fixture List", "Linked", dir)
+	if entries, _ := os.ReadDir(srv.listDir); len(entries) != 0 {
+		t.Errorf("linked file was copied: %v", entries)
+	}
+	id := firstMatch(t, library, `href="/modlists/(\w+)"`)
+	_, page := c.get("/modlists/" + id)
+	if strings.Contains(page, "/delete") {
+		t.Error("linked modlist offers Delete")
+	}
+	profileFile := firstMatch(t, page, `href="/profile-files/(\d+)`)
+	if status, body := c.get("/profile-files/" + profileFile + "?view=1"); status != 200 || !strings.Contains(body, "Cool Mod") {
+		t.Errorf("profile file from linked list: %d %s", status, body)
+	}
+
+	// Wabbajack overwrites the file on an update: same id, new contents.
+	later := time.Now().Add(time.Hour)
+	os.Chtimes(list, later, later)
+	if status, body := c.get("/profile-files/" + profileFile + "?view=1"); status == 200 {
+		t.Errorf("stale data served from a changed file: %s", body)
+	}
+	if log, failed, _ := sync(); failed || !strings.Contains(log, "has changed") {
+		t.Errorf("changed file not re-imported: %s", log)
+	}
+	if status, _ := c.get("/modlists/" + id); status != 200 {
+		t.Errorf("re-imported modlist changed id: %d", status)
+	}
+
+	// A broken file fails once and isn't retried until it changes again.
+	bad := filepath.Join(dir, "bad.wabbajack")
+	os.WriteFile(bad, []byte("not a zip"), 0o644)
+	if log, failed, _ := sync(); !failed || !strings.Contains(log, "not a valid .wabbajack file") {
+		t.Errorf("broken file: %s", log)
+	}
+	if log, _, _ := sync(); log != "" {
+		t.Errorf("broken file retried: %s", log)
+	}
+	os.Remove(bad)
+
+	// A deleted file leaves the library.
+	os.Remove(list)
+	if status, _ := c.get("/modlists/" + id); status != 200 { // redirected to the library
+		t.Errorf("deleted file: %d", status)
+	}
+	if _, _, library := sync(); strings.Contains(library, "Fixture List") {
+		t.Error("deleted file still in the library")
+	}
+
+	// Removing the folder removes its lists.
+	os.WriteFile(list, data, 0o644)
+	if _, _, library := sync(); !strings.Contains(library, "Fixture List") {
+		t.Fatal("re-added file not imported")
+	}
+	if status := post("/folders/remove", url.Values{"path": {dir}}); status != 200 {
+		t.Fatalf("remove folder: %d", status)
+	}
+	if _, _, library := sync(); strings.Contains(library, "Fixture List") || strings.Contains(library, "folder-list") {
+		t.Error("removed folder's list still in the library")
 	}
 }

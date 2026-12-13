@@ -111,11 +111,11 @@ a.chip:hover { border-color: var(--accent); color: var(--accent); text-decoratio
 .tag.danger { background: var(--danger-bg); color: var(--danger); }
 .tags { display: flex; flex-wrap: wrap; gap: .35rem; margin: .4rem 0; }
 
-input[type="search"], select {
+input[type="search"], input[type="text"], select {
   font: inherit; color: var(--text); background: var(--surface);
   border: 1px solid var(--border); border-radius: 8px; padding: .45rem .7rem;
 }
-input[type="search"]:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+input[type="search"]:focus, input[type="text"]:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 .search { min-width: min(320px, 100%); }
 .toggle { display: inline-flex; align-items: center; gap: .35rem; font-size: .9rem; cursor: pointer; }
 
@@ -139,6 +139,16 @@ input[type="search"]:focus, select:focus { outline: 2px solid var(--accent); out
 .log li { padding: .15rem 0; }
 .log li.ok { color: var(--ok); font-weight: 600; }
 .log li.err { color: var(--danger); font-weight: 600; }
+.folders { margin-top: 1rem; }
+.folders summary { cursor: pointer; color: var(--muted); font-size: .9rem; }
+.folders code { overflow-wrap: anywhere; }
+.folder-list { list-style: none; padding: 0; margin: .6rem 0; }
+.folder-list li { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .3rem 0; border-bottom: 1px solid var(--border); }
+.folder-pick { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem .75rem; margin-top: .6rem; }
+.folder-pick.busy { pointer-events: none; opacity: .6; }
+.folder-type { margin-top: .5rem; }
+.folder-add { display: flex; gap: .5rem; margin-top: .4rem; }
+.folder-add input { flex: 1; min-width: 0; }
 
 .section-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin-bottom: 1rem; }
 .section-head h2 { margin: 0; }

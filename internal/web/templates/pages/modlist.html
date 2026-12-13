@@ -12,9 +12,11 @@
       </div>
       <div class="actions">
         {{if .Profiles}}<a class="btn" href="/modlists/{{$ml.ID}}/guide.md?profile={{.Profile.ID}}">Export guide (.md)</a>{{end}}
+        {{if not $ml.SourcePath}}
         <form method="post" action="/modlists/{{$ml.ID}}/delete" data-confirm="Delete “{{$ml.Name}}” from your library? This removes the imported copy; your original .wabbajack file is not touched.">
           <button class="btn danger" type="submit">Delete</button>
         </form>
+        {{end}}
       </div>
     </div>
     <div class="tags">

@@ -66,6 +66,11 @@
       e.preventDefault();
       submitAsync(form);
     }
+    // The request waits for the folder dialog; show that it's open.
+    if (form.classList.contains("folder-pick")) {
+      form.classList.add("busy");
+      $("button", form).textContent = "Waiting for the folder dialog…";
+    }
   });
 
   document.addEventListener("change", (e) => {
@@ -168,7 +173,7 @@
       xhr.send(form);
     };
 
-    const follow = (job) => {
+    const follow = (job, sync) => {
       bar.classList.add("indeterminate");
       const es = new EventSource(`/import/${job}/events`);
       es.addEventListener("log", (ev) => addLine(JSON.parse(ev.data)));
@@ -178,6 +183,14 @@
         dropzone.classList.remove("busy");
         const res = JSON.parse(ev.data);
         const last = log.lastElementChild;
+        if (sync) {
+          // Show what changed; on failure keep the log up until the user reloads.
+          last?.classList.add(res.failed ? "err" : "ok");
+          const li = addLine("");
+          li.innerHTML = '<a class="btn" href="/">Refresh library</a>';
+          if (!res.failed) setTimeout(() => window.location.reload(), 800);
+          return;
+        }
         if (res.failed) {
           last?.classList.add("err");
           return;
@@ -209,6 +222,12 @@
       }),
     );
     dropzone.addEventListener("drop", (e) => start(e.dataTransfer.files[0]));
+
+    // The library is catching up with the linked folders.
+    if (progress.dataset.sync) {
+      dropzone.classList.add("busy");
+      follow(progress.dataset.sync, true);
+    }
   }
 
   // ---- Filtering -------------------------------------------------------

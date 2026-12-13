@@ -55,11 +55,12 @@ func (s *Server) handlePatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	wj, err := s.wabbajackFile(mf.ModlistID)
+	wj, release, err := s.openWabbajack(mf.ModlistID)
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
+	defer release()
 	delta, _, err := wj.Entry(mf.PatchID)
 	if err != nil {
 		s.fail(w, r, err)
@@ -338,10 +339,11 @@ func (s *Server) ensureIndexed(ctx context.Context, modlistID string) (bool, err
 		return false, err
 	}
 	start := time.Now()
-	f, err := s.wabbajackFile(modlistID)
+	f, release, err := s.openWabbajack(modlistID)
 	if err != nil {
 		return false, err
 	}
+	defer release()
 	ml, err := f.Modlist()
 	if err != nil {
 		return false, err

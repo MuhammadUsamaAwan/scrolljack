@@ -10,10 +10,39 @@
     <strong>Drop a .wabbajack file here</strong>
     <span class="muted">or click to choose one</span>
   </label>
-  <div class="progress" id="import-progress" hidden>
+  <div class="progress" id="import-progress" {{with .SyncJob}}data-sync="{{.}}"{{else}}hidden{{end}}>
     <div class="bar"><span id="import-bar"></span></div>
     <ol class="log" id="import-log"></ol>
   </div>
+
+  <details class="folders"{{if .Folders}} open{{end}}>
+    <summary>Read from folders instead</summary>
+    <p class="muted small">Scrolljack reads every <code>.wabbajack</code> file in these folders in place, without copying it, and keeps up as files are added, updated or deleted. Wabbajack keeps the lists it downloads in its <code>downloaded_mod_lists</code> folder.</p>
+    {{if .Folders}}
+    <ul class="folder-list">
+      {{range .Folders}}
+      <li>
+        <code>{{.}}</code>
+        <form method="post" action="/folders/remove" data-confirm="Stop reading {{.}}? Its modlists are removed from your library; the files are not touched.">
+          <input type="hidden" name="path" value="{{.}}">
+          <button class="btn ghost small" type="submit">Remove</button>
+        </form>
+      </li>
+      {{end}}
+    </ul>
+    {{end}}
+    <form class="folder-pick" method="post" action="/folders/pick">
+      <button class="btn" type="submit">Choose folder…</button>
+      <span class="muted small">Opens a folder dialog on your desktop. It may appear behind the browser.</span>
+    </form>
+    <details class="folder-type">
+      <summary class="small">Or type the path</summary>
+      <form class="folder-add" method="post" action="/folders">
+        <input type="text" name="path" required placeholder="Full folder path, e.g. C:\Wabbajack\downloaded_mod_lists" aria-label="Folder path">
+        <button class="btn ghost" type="submit">Add folder</button>
+      </form>
+    </details>
+  </details>
 </section>
 
 <section>
@@ -34,6 +63,7 @@
             {{if .GameType}}<span class="tag">{{title .GameType}}</span>{{end}}
             {{if .Version}}<span class="tag outline">v{{.Version}}</span>{{end}}
             {{if .IsNSFW}}<span class="tag danger">NSFW</span>{{end}}
+            {{if .SourcePath}}<span class="tag outline" title="Read from {{.SourcePath}}">Linked</span>{{end}}
           </div>
           {{if .Description}}<p class="desc">{{.Description}}</p>{{end}}
           <p class="muted small">{{size .DownloadSize}} download · {{plural .ArchiveCount "archive"}} · imported {{date .CreatedAt}}</p>

@@ -27,7 +27,13 @@ func (s *Server) handleLibrary(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	s.tmpl.page(w, "library", map[string]any{"Title": "Library", "Modlists": lists})
+	folders, err := s.store.Folders(r.Context())
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	s.tmpl.page(w, "library", map[string]any{"Title": "Library", "Modlists": lists, "Folders": folders,
+		"SyncJob": s.syncFolders(r.Context())})
 }
 
 // receiveUpload streams the first file part of a multipart request to dst.
@@ -97,33 +103,50 @@ func (s *Server) runImport(j *job, id, part, sourceName string) {
 	defer s.importMu.Unlock()
 
 	start := time.Now()
-	fail := func(what string, err error) {
+	fail := func(err error) {
 		os.Remove(part)
-		log.Printf("import %s: %s: %v", sourceName, what, err)
-		j.finish("", true, fmt.Sprintf("Failed while %s: %v", what, err))
+		log.Printf("import %s: %v", sourceName, err)
+		j.finish("", true, fmt.Sprintf("Failed while %v", err))
 	}
 
-	j.log("Reading modlist definition…")
-	f, err := wabbajack.Open(part)
+	ml, idx, err := indexFile(j, part)
 	if err != nil {
-		fail("opening the file", err)
+		fail(err)
 		return
 	}
+	ctx := context.Background()
+	if err := s.store.Import(ctx, id, sourceName, store.Source{}, ml, idx); err != nil {
+		fail(fmt.Errorf("saving to the library: %w", err))
+		return
+	}
+	if err := os.Rename(part, s.listPath(id)); err != nil {
+		s.store.DeleteModlist(ctx, id)
+		fail(fmt.Errorf("storing the file: %w", err))
+		return
+	}
+	j.finish(id, false, fmt.Sprintf("Imported %s in %s", ml.Name, since(start)))
+}
+
+// indexFile reads and indexes a .wabbajack file, logging progress to j.
+func indexFile(j *job, path string) (*wabbajack.Modlist, *wabbajack.Index, error) {
+	start := time.Now()
+	j.log("Reading modlist definition…")
+	f, err := wabbajack.Open(path)
+	if err != nil {
+		return nil, nil, fmt.Errorf("opening the file: %w", err)
+	}
+	defer f.Close()
 	ml, err := f.Modlist()
 	if err != nil {
-		f.Close()
-		fail("reading the modlist", err)
-		return
+		return nil, nil, fmt.Errorf("reading the modlist: %w", err)
 	}
 	j.log(fmt.Sprintf("%s %s by %s: %d archives, %d install directives (%s)",
 		ml.Name, ml.Version, nonEmpty(ml.Author, "unknown author"), len(ml.Archives), len(ml.Directives), since(start)))
 
 	t := time.Now()
 	idx, err := wabbajack.BuildIndex(ml, func(id string) ([]byte, error) { return f.ReadEntry(id, 64<<20) })
-	f.Close()
 	if err != nil {
-		fail("indexing the modlist", err)
-		return
+		return nil, nil, fmt.Errorf("indexing the modlist: %w", err)
 	}
 	mods := 0
 	for _, m := range idx.Mods {
@@ -133,21 +156,8 @@ func (s *Server) runImport(j *job, id, part, sourceName string) {
 	}
 	j.log(fmt.Sprintf("Found %s, %s, %s (%s)", countOf(len(idx.Profiles), "profile"), countOf(mods, "mod"),
 		countOf(len(idx.Mods)-mods, "other folder"), since(t)))
-
-	t = time.Now()
 	j.log("Saving to library…")
-	ctx := context.Background()
-	if err := s.store.Import(ctx, id, sourceName, ml, idx); err != nil {
-		fail("saving to the library", err)
-		return
-	}
-	if err := os.Rename(part, s.listPath(id)); err != nil {
-		s.store.DeleteModlist(ctx, id)
-		fail("storing the file", err)
-		return
-	}
-	j.log(fmt.Sprintf("Saved (%s)", since(t)))
-	j.finish(id, false, fmt.Sprintf("Imported %s in %s", ml.Name, since(start)))
+	return ml, idx, nil
 }
 
 func (s *Server) handleImportEvents(w http.ResponseWriter, r *http.Request) {
@@ -204,6 +214,10 @@ type modlistPage struct {
 
 func (s *Server) handleModlist(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
+	if s.sourceChanged(ctx, r.PathValue("id")) {
+		http.Redirect(w, r, "/", http.StatusSeeOther) // the library refreshes it
+		return
+	}
 	if _, err := s.ensureIndexed(ctx, r.PathValue("id")); err != nil && !isNotFound(err) {
 		log.Printf("re-indexing %s: %v", r.PathValue("id"), err)
 	}
@@ -258,12 +272,13 @@ func (s *Server) handleModlistImage(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	f, err := s.wabbajackFile(ml.ID)
+	f, release, err := s.openWabbajack(ml.ID)
 	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
 	data, err := f.ReadEntry(ml.Image, 32<<20)
+	release()
 	if err != nil {
 		http.NotFound(w, r)
 		return
@@ -279,14 +294,16 @@ func (s *Server) handleModlistImage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDeleteModlist(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	if err := s.store.DeleteModlist(r.Context(), id); err != nil {
+	ml, err := s.store.Modlist(r.Context(), r.PathValue("id"))
+	if err == nil && ml.SourcePath != "" {
+		err = fmt.Errorf("%s is read from its folder. Delete or move the file there, or remove the folder from the library.", ml.SourcePath)
+	}
+	if err == nil {
+		err = s.deleteModlist(r.Context(), ml.ID)
+	}
+	if err != nil {
 		s.fail(w, r, err)
 		return
-	}
-	s.closeWabbajackFile(id)
-	if err := os.Remove(s.listPath(id)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		log.Printf("delete %s: %v", id, err)
 	}
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
@@ -397,11 +414,12 @@ const maxPreview = 4 << 20
 // serveEntry sends an inline data entry. With ?view=1 text files are shown in
 // the browser; everything else is downloaded.
 func (s *Server) serveEntry(w http.ResponseWriter, r *http.Request, modlistID, entry, name string) {
-	f, err := s.wabbajackFile(modlistID)
+	f, release, err := s.openWabbajack(modlistID)
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
+	defer release()
 	rc, size, err := f.Entry(entry)
 	if err != nil {
 		s.fail(w, r, err)

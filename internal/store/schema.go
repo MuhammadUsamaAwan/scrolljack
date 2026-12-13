@@ -1,6 +1,6 @@
 package store
 
-const schemaVersion = 3
+const schemaVersion = 4
 
 // IndexVersion is bumped whenever the import derives new data from the
 // .wabbajack file; older modlists are re-indexed from their stored file.
@@ -24,7 +24,15 @@ CREATE TABLE IF NOT EXISTS modlists (
 	install_size      INTEGER NOT NULL DEFAULT 0,
 	archive_count     INTEGER NOT NULL DEFAULT 0,
 	index_version     INTEGER NOT NULL DEFAULT 0,
+	source_path       TEXT NOT NULL DEFAULT '',
+	source_size       INTEGER NOT NULL DEFAULT 0,
+	source_mtime      INTEGER NOT NULL DEFAULT 0,
 	created_at        TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+);
+
+-- Folders whose .wabbajack files are read in place instead of copied.
+CREATE TABLE IF NOT EXISTS folders (
+	path TEXT PRIMARY KEY
 );
 
 CREATE TABLE IF NOT EXISTS profiles (
@@ -125,4 +133,7 @@ var addedColumns = []struct{ table, column, def string }{
 	{"mod_archives", "patched", "INTEGER NOT NULL DEFAULT 0"},
 	{"mod_files", "detail", "TEXT NOT NULL DEFAULT ''"},
 	{"mod_files", "archive_path", "TEXT NOT NULL DEFAULT ''"},
+	{"modlists", "source_path", "TEXT NOT NULL DEFAULT ''"},
+	{"modlists", "source_size", "INTEGER NOT NULL DEFAULT 0"},
+	{"modlists", "source_mtime", "INTEGER NOT NULL DEFAULT 0"},
 }

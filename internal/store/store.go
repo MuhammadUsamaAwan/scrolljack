@@ -70,8 +70,17 @@ func (s *Store) migrate() error {
 	return err
 }
 
+// Source is the .wabbajack file a linked modlist is read from in place, and
+// the size and modification time it had when it was indexed. Uploaded
+// modlists have a zero Source: their file is a copy in the data folder.
+type Source struct {
+	Path    string
+	Size    int64
+	ModTime int64 // Unix nanoseconds
+}
+
 // Import stores a parsed modlist in a single transaction.
-func (s *Store) Import(ctx context.Context, id, sourceName string, ml *wabbajack.Modlist, idx *wabbajack.Index) error {
+func (s *Store) Import(ctx context.Context, id, sourceName string, src Source, ml *wabbajack.Modlist, idx *wabbajack.Index) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -80,10 +89,12 @@ func (s *Store) Import(ctx context.Context, id, sourceName string, ml *wabbajack
 
 	downloadSize, installSize := sizes(idx)
 	_, err = tx.ExecContext(ctx, `INSERT INTO modlists
-		(id, name, author, description, website, readme, image, game_type, version, wabbajack_version, is_nsfw, source_name, download_size, install_size, archive_count, index_version)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		(id, name, author, description, website, readme, image, game_type, version, wabbajack_version, is_nsfw, source_name,
+		 download_size, install_size, archive_count, index_version, source_path, source_size, source_mtime)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		id, nonEmpty(ml.Name, sourceName), ml.Author, ml.Description, ml.Website, ml.Readme, ml.Image, ml.GameType,
-		ml.Version, ml.WabbajackVersion, ml.IsNSFW, sourceName, downloadSize, installSize, len(idx.Archives), IndexVersion)
+		ml.Version, ml.WabbajackVersion, ml.IsNSFW, sourceName, downloadSize, installSize, len(idx.Archives), IndexVersion,
+		src.Path, src.Size, src.ModTime)
 	if err != nil {
 		return fmt.Errorf("saving modlist: %w", err)
 	}
@@ -91,6 +102,46 @@ func (s *Store) Import(ctx context.Context, id, sourceName string, ml *wabbajack
 		return err
 	}
 	return tx.Commit()
+}
+
+// Replace swaps a linked modlist for a new version of its file, keeping its
+// id. Mod and file ids change.
+func (s *Store) Replace(ctx context.Context, id, sourceName string, src Source, ml *wabbajack.Modlist, idx *wabbajack.Index) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := deleteContents(ctx, tx, id); err != nil {
+		return err
+	}
+	downloadSize, installSize := sizes(idx)
+	res, err := tx.ExecContext(ctx, `UPDATE modlists SET name = ?, author = ?, description = ?, website = ?, readme = ?,
+		image = ?, game_type = ?, version = ?, wabbajack_version = ?, is_nsfw = ?, source_name = ?, download_size = ?,
+		install_size = ?, archive_count = ?, index_version = ?, source_path = ?, source_size = ?, source_mtime = ?
+		WHERE id = ?`,
+		nonEmpty(ml.Name, sourceName), ml.Author, ml.Description, ml.Website, ml.Readme, ml.Image, ml.GameType,
+		ml.Version, ml.WabbajackVersion, ml.IsNSFW, sourceName, downloadSize, installSize, len(idx.Archives), IndexVersion,
+		src.Path, src.Size, src.ModTime, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	if err := insertContents(ctx, tx, id, idx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func deleteContents(ctx context.Context, tx *sql.Tx, id string) error {
+	for _, table := range []string{"profiles", "mods", "archives"} {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE modlist_id = ?`, id); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Reindex replaces everything derived from a modlist's .wabbajack file
@@ -102,10 +153,8 @@ func (s *Store) Reindex(ctx context.Context, id string, idx *wabbajack.Index) er
 		return err
 	}
 	defer tx.Rollback()
-	for _, table := range []string{"profiles", "mods", "archives"} {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE modlist_id = ?`, id); err != nil {
-			return err
-		}
+	if err := deleteContents(ctx, tx, id); err != nil {
+		return err
 	}
 	downloadSize, installSize := sizes(idx)
 	if _, err := tx.ExecContext(ctx, `UPDATE modlists SET download_size = ?, install_size = ?, archive_count = ?, index_version = ?
@@ -268,6 +317,67 @@ func (s *Store) ModlistIDs(ctx context.Context) (map[string]bool, error) {
 		ids[id] = true
 	}
 	return ids, rows.Err()
+}
+
+// Source returns where a modlist's .wabbajack file is linked from; a zero
+// Source means it is an uploaded copy.
+func (s *Store) Source(ctx context.Context, id string) (Source, error) {
+	var src Source
+	err := s.db.QueryRowContext(ctx, `SELECT source_path, source_size, source_mtime FROM modlists WHERE id = ?`, id).
+		Scan(&src.Path, &src.Size, &src.ModTime)
+	return src, notFound(err)
+}
+
+// Linked is a modlist read in place from its Source.
+type Linked struct {
+	ID string
+	Source
+}
+
+// LinkedModlists returns all linked modlists by source path.
+func (s *Store) LinkedModlists(ctx context.Context) (map[string]Linked, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, source_path, source_size, source_mtime FROM modlists WHERE source_path != ''`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]Linked{}
+	for rows.Next() {
+		var l Linked
+		if err := rows.Scan(&l.ID, &l.Path, &l.Size, &l.ModTime); err != nil {
+			return nil, err
+		}
+		out[l.Path] = l
+	}
+	return out, rows.Err()
+}
+
+// Folders returns the linked folders in the order they were added.
+func (s *Store) Folders(ctx context.Context) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT path FROM folders ORDER BY rowid`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) AddFolder(ctx context.Context, path string) error {
+	_, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO folders (path) VALUES (?)`, path)
+	return err
+}
+
+func (s *Store) RemoveFolder(ctx context.Context, path string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM folders WHERE path = ?`, path)
+	return err
 }
 
 func nonEmpty(a, b string) string {
