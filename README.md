@@ -61,7 +61,7 @@ Options:
 
 ## How to use
 
-1. **Import:** drop a `.wabbajack` file on the home page. Import takes seconds even for large lists.
+1. **Import:** drop a `.wabbajack` file on the home page. Import takes seconds even for large lists. Or, to save disk space, open *Read from folders instead* and choose a folder in the dialog (such as Wabbajack's `downloaded_mod_lists`): every `.wabbajack` file in it is read in place instead of copied. The library follows the folder: new files are imported, files Wabbajack updates are re-imported, and deleted files leave the library.
 2. **Browse:** open a modlist to see its details, download/install size, and links. Switch profiles if the list has several.
 3. **Profile files:** view or download `modlist.txt`, `plugins.txt`, INIs and other profile files.
 4. **Mods:** grouped by separator in Mod Organizer order. Search, hide disabled mods, expand/collapse all. Open a mod to see:
@@ -80,7 +80,7 @@ Options:
 
 ## Data location
 
-Scrolljack is portable: it keeps its library in a `scrolljack-data` folder next to the executable, so you can move the folder or carry it on a USB stick. It keeps a copy of each imported `.wabbajack` there and reads data from it as needed.
+Scrolljack is portable: it keeps its library in a `scrolljack-data` folder next to the executable, so you can move the folder or carry it on a USB stick. It keeps a copy of each dropped `.wabbajack` there and reads data from it as needed; files in linked folders aren't copied.
 
 If that folder can't be used (the executable is somewhere read-only like `Program Files`, or it's a temporary `go run` build), Scrolljack falls back to `%AppData%\scrolljack` on Windows, `~/.config/scrolljack` on Linux, or `~/Library/Application Support/scrolljack` on macOS. The console prints which folder is in use. Pass `-data <folder>` to choose one yourself.
 

@@ -33,6 +33,13 @@ type Server struct {
 
 	importMu sync.Mutex // imports write a lot; run one at a time
 
+	syncMu     sync.Mutex
+	syncJob    string                  // the running or last folder sync
+	syncFailed map[string]store.Source // linked files that failed to import, by path
+
+	pickMu     sync.Mutex // one folder dialog at a time
+	pickFolder func(context.Context) (string, error)
+
 	filesMu sync.Mutex
 	files   map[string]*wabbajack.File
 
@@ -56,6 +63,9 @@ func New(dataDir string, quit func()) (*Server, error) {
 		quit:    quit,
 		files:   map[string]*wabbajack.File{},
 		patched: map[string]patchedFile{},
+
+		syncFailed: map[string]store.Source{},
+		pickFolder: pickFolder,
 	}
 	os.RemoveAll(s.tmpDir) // leftovers from a previous run
 	for _, d := range []string{s.listDir, s.tmpDir} {
@@ -111,6 +121,9 @@ func (s *Server) Handler(addr string) http.Handler {
 	mux.HandleFunc("GET /{$}", s.handleLibrary)
 	mux.HandleFunc("POST /import", s.handleImport)
 	mux.HandleFunc("GET /import/{job}/events", s.handleImportEvents)
+	mux.HandleFunc("POST /folders", s.handleAddFolder)
+	mux.HandleFunc("POST /folders/pick", s.handlePickFolder)
+	mux.HandleFunc("POST /folders/remove", s.handleRemoveFolder)
 	mux.HandleFunc("GET /modlists/{id}", s.handleModlist)
 	mux.HandleFunc("GET /modlists/{id}/image", s.handleModlistImage)
 	mux.HandleFunc("GET /modlists/{id}/guide.md", s.handleExportMarkdown)
@@ -194,7 +207,8 @@ func cacheFor(next http.Handler) http.Handler {
 	})
 }
 
-// wabbajackFile returns the cached, opened .wabbajack archive of a modlist.
+// wabbajackFile returns the cached, opened .wabbajack archive of an uploaded
+// modlist. Use openWabbajack, which also handles linked modlists.
 func (s *Server) wabbajackFile(id string) (*wabbajack.File, error) {
 	s.filesMu.Lock()
 	defer s.filesMu.Unlock()
@@ -216,6 +230,18 @@ func (s *Server) closeWabbajackFile(id string) {
 		f.Close()
 		delete(s.files, id)
 	}
+}
+
+// deleteModlist removes a modlist and, for an uploaded one, its stored copy.
+func (s *Server) deleteModlist(ctx context.Context, id string) error {
+	if err := s.store.DeleteModlist(ctx, id); err != nil {
+		return err
+	}
+	s.closeWabbajackFile(id)
+	if err := os.Remove(s.listPath(id)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		log.Printf("delete %s: %v", id, err)
+	}
+	return nil
 }
 
 func (s *Server) listPath(id string) string {

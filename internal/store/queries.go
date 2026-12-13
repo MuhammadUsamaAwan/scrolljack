@@ -24,16 +24,17 @@ type Modlist struct {
 	InstallSize      int64
 	ArchiveCount     int
 	CreatedAt        string
+	SourcePath       string // the linked .wabbajack file; empty for an uploaded copy
 }
 
 const modlistCols = `id, name, author, description, website, readme, image, game_type, version, wabbajack_version,
-	is_nsfw, source_name, download_size, install_size, archive_count, created_at`
+	is_nsfw, source_name, download_size, install_size, archive_count, created_at, source_path`
 
 func scanModlist(sc interface{ Scan(...any) error }) (Modlist, error) {
 	var m Modlist
 	err := sc.Scan(&m.ID, &m.Name, &m.Author, &m.Description, &m.Website, &m.Readme, &m.Image, &m.GameType,
 		&m.Version, &m.WabbajackVersion, &m.IsNSFW, &m.SourceName, &m.DownloadSize, &m.InstallSize,
-		&m.ArchiveCount, &m.CreatedAt)
+		&m.ArchiveCount, &m.CreatedAt, &m.SourcePath)
 	return m, err
 }
 

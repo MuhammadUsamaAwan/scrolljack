@@ -67,6 +67,12 @@ func (j *job) finish(resultID string, failed bool, line string) {
 	j.changed = make(chan struct{})
 }
 
+func (j *job) isDone() bool {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.done
+}
+
 // snapshot returns lines from index from onward, plus completion state and a
 // channel closed on the next change.
 func (j *job) snapshot(from int) (lines []string, done, failed bool, resultID string, changed <-chan struct{}) {
